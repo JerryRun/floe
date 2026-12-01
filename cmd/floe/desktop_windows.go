@@ -337,6 +337,9 @@ func (w *desktopWorkspace) selectTab(side, index int) {
 }
 
 func (w *desktopWorkspace) closeTabAt(side, index int) {
+	if side < 0 || side >= len(w.tabs) || index < 0 || index >= len(w.tabs[side]) {
+		return
+	}
 	if len(w.tabs[side]) <= 1 || (side == 0 && w.tabs[side][index].location.provider == "local") {
 		return
 	}
@@ -346,6 +349,16 @@ func (w *desktopWorkspace) closeTabAt(side, index int) {
 		w.selectTab(side, max(0, index-1))
 	} else if index < active {
 		w.active[side]--
+	}
+}
+
+func (w *desktopWorkspace) closeTab(panel *desktopPanel, side int) {
+	if side < 0 || side >= len(w.tabs) {
+		return
+	}
+	index := slices.Index(w.tabs[side], panel)
+	if index >= 0 {
+		w.closeTabAt(side, index)
 	}
 }
 

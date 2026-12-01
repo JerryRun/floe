@@ -453,7 +453,8 @@ func (w *desktopWorkspace) fileHeader(c *ui.Context, panel *desktopPanel) {
 }
 
 func (w *desktopWorkspace) tabBar(c *ui.Context, side int, title string) {
-	tabs := w.tabs[side]
+	// Closing a tab mutates the backing array. Keep this frame's iteration stable.
+	tabs := slices.Clone(w.tabs[side])
 	windowWidth, _ := c.Size()
 	paneWidth := (windowWidth - 210 - 7) / 2
 	tabWidth := min(150, max(75, (paneWidth-33)/float32(len(tabs))-1))
@@ -478,7 +479,7 @@ func (w *desktopWorkspace) tabBar(c *ui.Context, side int, title string) {
 						AccessSelected(active).Drag(desktopTabDrag{side: side, panel: panel})
 					button.PopoverMenu(func(menu *ui.Menu) {
 						if menu.Item("关闭标签").Disabled(len(tabs) == 1 || side == 0 && panel.location.provider == "local").Chosen() {
-							w.closeTabAt(side, index)
+							w.closeTab(panel, side)
 						}
 						if menu.Item("关闭全部标签").Disabled(len(tabs) == 1 && panel.location.provider == "local").Chosen() {
 							w.closeAllTabs(side)
@@ -503,7 +504,7 @@ func (w *desktopWorkspace) tabBar(c *ui.Context, side int, title string) {
 							ui.Icon(c, iconClose).FontSize(14).TextColor(ui.Hex("#7a8287"))
 						})
 						if close.Clicked() {
-							w.closeTabAt(side, index)
+							w.closeTab(panel, side)
 						}
 					}
 				})
