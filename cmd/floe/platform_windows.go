@@ -46,17 +46,24 @@ const (
 	mfString    = 0x00000000
 	mfGray      = 0x00000001
 	mfChecked   = 0x00000008
+	mfPopup     = 0x00000010
 	mfSeparator = 0x00000800
 
 	tpmRightButton = 0x0002
 	tpmReturnCmd   = 0x0100
 
-	menuOpen        = 1001
-	menuPowerShell  = 1002
-	menuAbout       = 1003
-	menuQuit        = 1004
-	menuOpenAtStart = 1005
-	menuDesktop     = 1006
+	menuOpen             = 1001
+	menuPowerShell       = 1002
+	menuAbout            = 1003
+	menuQuit             = 1004
+	menuOpenAtStart      = 1005
+	menuDesktop          = 1006
+	menuDeskMeldSettings = 1007
+	menuDeskMeldNewTab   = 1008
+	menuDeskMeldRight    = 1009
+	menuDeskMeldDown     = 1010
+	menuTargetWindows    = 1011
+	menuTargetDeskMeld   = 1012
 )
 
 var (
@@ -121,13 +128,14 @@ type notifyIconData struct {
 }
 
 type nativeTray struct {
-	window      uintptr
-	icon        uintptr
-	server      *app.Server
-	preferences *app.Preferences
-	desktop     *desktopWindow
-	about       *mygo.Window
-	nid         notifyIconData
+	window           uintptr
+	icon             uintptr
+	server           *app.Server
+	preferences      *app.Preferences
+	desktop          *desktopWindow
+	about            *mygo.Window
+	deskMeldSettings *mygo.Window
+	nid              notifyIconData
 }
 
 func acquireSingleInstance() (func(), bool, error) {
@@ -181,7 +189,7 @@ func runPlatform(server *app.Server, initialURL, dataDir string, done <-chan err
 			mygo.App.Quit()
 			return
 		}
-		tray.desktop = newDesktopWindow(initialURL, dataDir)
+		tray.desktop = newDesktopWindow(initialURL, dataDir, preferences)
 		if openGUI {
 			tray.desktop.open()
 		}
@@ -316,7 +324,24 @@ func (t *nativeTray) showMenu() {
 	appendMenu(menu, mfSeparator, 0, "")
 	appendMenu(menu, mfString, menuOpen, "在浏览器中打开")
 	appendMenu(menu, mfString, menuDesktop, "打开桌面窗口")
-	appendMenu(menu, mfString, menuPowerShell, "打开 PowerShell")
+	appendMenu(menu, mfString, menuPowerShell, "打开 PowerShell（Windows Terminal）")
+	deskMeldMenu, _, _ := procCreatePopupMenu.Call()
+	if deskMeldMenu != 0 {
+		appendMenu(deskMeldMenu, mfString, menuDeskMeldNewTab, "新标签页")
+		appendMenu(deskMeldMenu, mfString, menuDeskMeldRight, "当前窗格右侧")
+		appendMenu(deskMeldMenu, mfString, menuDeskMeldDown, "当前窗格下方")
+		appendMenu(menu, mfPopup, deskMeldMenu, "在 DeskMeld 中打开 PowerShell")
+	}
+	appendMenu(menu, mfString, menuDeskMeldSettings, "DeskMeld 设置…")
+	appendMenu(menu, mfSeparator, 0, "")
+	windowsTargetFlags, deskMeldTargetFlags := uint32(mfString), uint32(mfString)
+	if t.preferences.TerminalTarget() == "deskmeld" {
+		deskMeldTargetFlags |= mfChecked
+	} else {
+		windowsTargetFlags |= mfChecked
+	}
+	appendMenu(menu, windowsTargetFlags, menuTargetWindows, "SSH 默认终端：Windows Terminal")
+	appendMenu(menu, deskMeldTargetFlags, menuTargetDeskMeld, "SSH 默认终端：DeskMeld")
 	startupFlags := uint32(mfString)
 	if t.preferences.OpenBrowserOnStartup() {
 		startupFlags |= mfChecked
@@ -343,6 +368,34 @@ func (t *nativeTray) showMenu() {
 				platformFatal("无法打开 Windows Terminal。\n\n" + err.Error())
 			}
 		}()
+	case menuDeskMeldNewTab, menuDeskMeldRight, menuDeskMeldDown:
+		placement := "new-tab"
+		if command == menuDeskMeldRight {
+			placement = "split-right"
+		} else if command == menuDeskMeldDown {
+			placement = "split-down"
+		}
+		go func() {
+			if err := t.preferences.LaunchDeskMeldPowerShell(placement); err != nil {
+				log.Printf("open DeskMeld PowerShell: %v", err)
+				platformFatal("无法在 DeskMeld 中打开 PowerShell。\n\n" + err.Error())
+			}
+		}()
+	case menuDeskMeldSettings:
+		t.showDeskMeldSettings()
+	case menuTargetWindows, menuTargetDeskMeld:
+		target := "windows-terminal"
+		if command == menuTargetDeskMeld {
+			target = "deskmeld"
+			if err := app.ValidateDeskMeldPath(t.preferences.DeskMeldPath()); err != nil {
+				platformFatal(err.Error())
+				break
+			}
+		}
+		if err := t.preferences.SetTerminalTarget(target); err != nil {
+			log.Printf("save terminal target: %v", err)
+			platformFatal("无法保存默认终端设置。\n\n" + err.Error())
+		}
 	case menuOpenAtStart:
 		next := !t.preferences.OpenBrowserOnStartup()
 		if err := t.preferences.SetOpenBrowserOnStartup(next); err != nil {

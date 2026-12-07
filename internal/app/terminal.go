@@ -36,6 +36,7 @@ type terminalRequest struct {
 	CWD       string `json:"cwd"`
 	Placement string `json:"placement"`
 	Tab       int    `json:"tab"`
+	Target    string `json:"target"`
 }
 
 func (s *Server) issueAskPass(password string) (string, string) {
@@ -158,9 +159,36 @@ func (s *Server) openTerminal(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	if req.Target == "" {
+		req.Target = s.preferences.TerminalTarget()
+	}
+	if req.Target != "windows-terminal" && req.Target != "deskmeld" {
+		writeError(w, http.StatusBadRequest, "TERMINAL_TARGET_INVALID", "不支持的终端应用", "")
+		return
+	}
+	var deskMeldPath string
+	targetName := "Windows Terminal"
+	if req.Target == "deskmeld" {
+		targetName = "DeskMeld"
+		deskMeldPath = s.preferences.DeskMeldPath()
+		if err := ValidateDeskMeldPath(deskMeldPath); err != nil {
+			writeError(w, http.StatusBadRequest, "DESKMELD_PATH_INVALID", "无法打开 DeskMeld", err.Error())
+			return
+		}
+		if _, err := buildDeskMeldArgs(req, "", "", ""); err != nil {
+			writeError(w, http.StatusBadRequest, "TERMINAL_PLACEMENT_INVALID", "终端打开位置无效", err.Error())
+			return
+		}
+	}
 	if req.Kind == "powershell" {
-		if err := LaunchPowerShell(req.CWD); err != nil {
-			writeError(w, http.StatusBadGateway, "TERMINAL_FAILED", "无法启动 Windows Terminal", err.Error())
+		var err error
+		if deskMeldPath != "" {
+			err = launchDeskMeldPowerShell(deskMeldPath, req)
+		} else {
+			err = LaunchPowerShell(req.CWD)
+		}
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "TERMINAL_FAILED", "无法启动 "+targetName, err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -198,7 +226,13 @@ func (s *Server) openTerminal(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "TERMINAL_SCRIPT_FAILED", "无法准备 SSH 启动脚本", err.Error())
 		return
 	}
-	args, err := buildTerminalArgs(req, title, scriptPath, preferredPowerShell())
+	shell := preferredPowerShell()
+	var args []string
+	if deskMeldPath != "" {
+		args, err = buildDeskMeldArgs(req, title, scriptPath, shell)
+	} else {
+		args, err = buildTerminalArgs(req, title, scriptPath, shell)
+	}
 	if err != nil {
 		_ = os.Remove(scriptPath)
 		if token != "" {
@@ -207,13 +241,18 @@ func (s *Server) openTerminal(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "TERMINAL_PLACEMENT_INVALID", "终端打开位置无效", err.Error())
 		return
 	}
-	if err := startWindowsTerminal(args); err != nil {
+	if deskMeldPath != "" {
+		err = startDeskMeld(deskMeldPath, args)
+	} else {
+		err = startWindowsTerminal(args)
+	}
+	if err != nil {
 		_ = os.Remove(scriptPath)
 		if token != "" {
 			s.revokeAskPass(token)
 		}
 		s.activity.Add("error", "terminal", "SSH 终端启动失败", err.Error())
-		writeError(w, http.StatusBadGateway, "TERMINAL_FAILED", "无法启动 Windows Terminal", err.Error())
+		writeError(w, http.StatusBadGateway, "TERMINAL_FAILED", "无法启动 "+targetName, err.Error())
 		return
 	}
 	s.activity.Add("info", "terminal", "已打开 SSH 终端", target.User+"@"+target.Host)

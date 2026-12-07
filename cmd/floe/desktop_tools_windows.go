@@ -15,15 +15,15 @@ func (w *desktopWorkspace) openTerminal(provider, placement string, tab int) {
 	go func() {
 		var result struct{ Askpass bool }
 		err := w.client.request(w.ctx, http.MethodPost, "/api/v1/terminal/tabs", map[string]any{
-			"kind": "ssh", "provider": provider, "placement": placement, "tab": tab,
+			"kind": "ssh", "provider": provider, "placement": placement, "tab": tab, "target": w.preferences.TerminalTarget(),
 		}, &result)
 		w.window.Update(func() {
 			if err != nil {
 				w.notify(err.Error(), true)
 			} else if result.Askpass {
-				w.notify("已打开 SSH，正在自动输入密码", false)
+				w.notify("已打开 SSH 终端，正在自动输入密码", false)
 			} else {
-				w.notify("已打开 SSH", false)
+				w.notify("已打开 SSH 终端", false)
 			}
 		})
 	}()

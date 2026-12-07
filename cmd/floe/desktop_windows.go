@@ -29,10 +29,11 @@ import (
 )
 
 type desktopWindow struct {
-	url       string
-	statePath string
-	workspace *desktopWorkspace
-	state     desktopSavedWorkspace
+	url         string
+	statePath   string
+	preferences *app.Preferences
+	workspace   *desktopWorkspace
+	state       desktopSavedWorkspace
 }
 
 type desktopSavedWorkspace struct {
@@ -48,8 +49,8 @@ type desktopSavedTab struct {
 	DisplayPath string `json:"display_path,omitempty"`
 }
 
-func newDesktopWindow(url, dataDir string) *desktopWindow {
-	return &desktopWindow{url: url, statePath: filepath.Join(dataDir, "desktop-workspace.json")}
+func newDesktopWindow(url, dataDir string, preferences *app.Preferences) *desktopWindow {
+	return &desktopWindow{url: url, statePath: filepath.Join(dataDir, "desktop-workspace.json"), preferences: preferences}
 }
 
 func (d *desktopWindow) restoreState() {
@@ -94,8 +95,9 @@ func (d *desktopWindow) open() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &desktopWorkspace{
-		client: newDesktopClient(d.url),
-		ctx:    ctx, dialogs: make(chan struct{}, 1),
+		preferences: d.preferences,
+		client:      newDesktopClient(d.url),
+		ctx:         ctx, dialogs: make(chan struct{}, 1),
 		queueHeight: 160, previewIndex: -1,
 	}
 	d.restoreState()
@@ -225,6 +227,7 @@ type desktopDrag struct {
 }
 
 type desktopWorkspace struct {
+	preferences         *app.Preferences
 	queueHeight         float32
 	queueTop            float32
 	queueWindowH        float32

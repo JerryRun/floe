@@ -468,6 +468,13 @@ function showSessionMenu(event, provider) {
     ...(provider.host ? [{ label: /^[\d.]+$/.test(provider.host) || provider.host.includes(":") ? "复制 IP" : "复制主机地址", action: () => copyText(provider.host, "主机地址已复制") }] : []),
   ];
   if (provider.kind === "sftp") {
+    const target = localStorage.getItem("floe.terminal.target") || "windows-terminal";
+    items.push(
+      { separator: true },
+      { heading: "SSH 默认终端" },
+      { label: "Windows Terminal" + (target === "windows-terminal" ? " ✓" : ""), action: () => setTerminalTarget("windows-terminal") },
+      { label: "DeskMeld" + (target === "deskmeld" ? " ✓" : ""), action: () => setTerminalTarget("deskmeld") },
+    );
     items.push(
       { separator: true },
       { heading: "用 Terminal 打开" },
@@ -481,6 +488,11 @@ function showSessionMenu(event, provider) {
     { label: "删除会话", danger: true, action: () => deleteSession(provider) },
   );
   showContextMenu(event.clientX, event.clientY, items);
+}
+
+function setTerminalTarget(target) {
+  localStorage.setItem("floe.terminal.target", target);
+  toast("SSH 默认终端已设为 " + (target === "deskmeld" ? "DeskMeld" : "Windows Terminal"));
 }
 
 async function openSession(side, providerID, path = "") {
@@ -4029,10 +4041,12 @@ async function launchTerminal(placement) {
   localStorage.setItem("floe.terminal.tab", String(tab));
   hideTerminalMenu();
   try {
+    const terminalTarget = localStorage.getItem("floe.terminal.target");
     const result = await api("/api/v1/terminal/tabs", {
       method: "POST",
       body: JSON.stringify({
         kind: "ssh", provider: provider.id, cwd: "", placement, tab,
+        ...(terminalTarget ? { target: terminalTarget } : {}),
       }),
     });
     toast(result.askpass ? "已打开 SSH，正在自动输入密码" : "已打开 SSH");

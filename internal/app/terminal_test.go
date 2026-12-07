@@ -45,6 +45,37 @@ func TestBuildTerminalArgs(t *testing.T) {
 	}
 }
 
+func TestBuildDeskMeldArgs(t *testing.T) {
+	for _, placement := range []string{"", "new-tab", "split-right", "split-down"} {
+		args, err := buildDeskMeldArgs(terminalRequest{Placement: placement, CWD: `C:\work`}, "服务器", `C:\Floe\ssh.ps1`, `C:\Program Files\PowerShell\7\pwsh.exe`)
+		if err != nil {
+			t.Fatalf("placement %q: %v", placement, err)
+		}
+		wantPlacement := placement
+		if wantPlacement == "" {
+			wantPlacement = "new-tab"
+		}
+		if !reflect.DeepEqual(args, []string{"--open-terminal", wantPlacement, "服务器", `C:\work`, `C:\Program Files\PowerShell\7\pwsh.exe`, `C:\Floe\ssh.ps1`}) {
+			t.Fatalf("placement %q arguments = %#v", placement, args)
+		}
+	}
+	if _, err := buildDeskMeldArgs(terminalRequest{Placement: "tab-right"}, "x", "x.ps1", "pwsh.exe"); err == nil {
+		t.Fatal("DeskMeld accepted a target-tab placement it cannot implement")
+	}
+}
+
+func TestValidateDeskMeldPath(t *testing.T) {
+	if err := ValidateDeskMeldPath(""); err == nil || !strings.Contains(err.Error(), "托盘") {
+		t.Fatalf("empty path error = %v", err)
+	}
+	if err := ValidateDeskMeldPath(`C:\DeskMeld.exe`); err == nil {
+		t.Fatal("missing DeskMeld.exe was accepted")
+	}
+	if err := ValidateDeskMeldPath(`C:\Other.exe`); err == nil {
+		t.Fatal("path with a different executable name was accepted")
+	}
+}
+
 func TestAskPassTokenIsLoopbackAndSingleUse(t *testing.T) {
 	server := &Server{askPassTokens: make(map[string]askPassSecret)}
 	server.origin = "http://127.0.0.1:32100"

@@ -13,6 +13,8 @@ type Preferences struct {
 	path                 string
 	openBrowserOnStartup bool
 	knowledgeBaseDir     string
+	deskMeldPath         string
+	terminalTarget       string
 }
 
 func LoadPreferences(dataDir string) (*Preferences, error) {
@@ -29,6 +31,8 @@ func LoadPreferences(dataDir string) (*Preferences, error) {
 	var stored struct {
 		OpenBrowserOnStartup *bool  `json:"open_browser_on_startup"`
 		KnowledgeBaseDir     string `json:"knowledge_base_dir,omitempty"`
+		DeskMeldPath         string `json:"deskmeld_path,omitempty"`
+		TerminalTarget       string `json:"terminal_target,omitempty"`
 	}
 	if err := json.Unmarshal(data, &stored); err != nil {
 		return preferences, err
@@ -37,6 +41,10 @@ func LoadPreferences(dataDir string) (*Preferences, error) {
 		preferences.openBrowserOnStartup = *stored.OpenBrowserOnStartup
 	}
 	preferences.knowledgeBaseDir = stored.KnowledgeBaseDir
+	preferences.deskMeldPath = stored.DeskMeldPath
+	if stored.TerminalTarget == "deskmeld" {
+		preferences.terminalTarget = stored.TerminalTarget
+	}
 	return preferences, nil
 }
 
@@ -76,11 +84,55 @@ func (p *Preferences) SetKnowledgeBaseDir(value string) error {
 	return nil
 }
 
+func (p *Preferences) DeskMeldPath() string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.deskMeldPath
+}
+
+func (p *Preferences) SetDeskMeldPath(value string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	previous := p.deskMeldPath
+	p.deskMeldPath = value
+	if err := p.persistLocked(); err != nil {
+		p.deskMeldPath = previous
+		return err
+	}
+	return nil
+}
+
+func (p *Preferences) TerminalTarget() string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if p.terminalTarget == "deskmeld" {
+		return p.terminalTarget
+	}
+	return "windows-terminal"
+}
+
+func (p *Preferences) SetTerminalTarget(value string) error {
+	if value != "windows-terminal" && value != "deskmeld" {
+		return errors.New("不支持的终端应用")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	previous := p.terminalTarget
+	p.terminalTarget = value
+	if err := p.persistLocked(); err != nil {
+		p.terminalTarget = previous
+		return err
+	}
+	return nil
+}
+
 func (p *Preferences) persistLocked() error {
 	data, err := json.MarshalIndent(struct {
 		OpenBrowserOnStartup bool   `json:"open_browser_on_startup"`
 		KnowledgeBaseDir     string `json:"knowledge_base_dir,omitempty"`
-	}{OpenBrowserOnStartup: p.openBrowserOnStartup, KnowledgeBaseDir: p.knowledgeBaseDir}, "", "  ")
+		DeskMeldPath         string `json:"deskmeld_path,omitempty"`
+		TerminalTarget       string `json:"terminal_target,omitempty"`
+	}{OpenBrowserOnStartup: p.openBrowserOnStartup, KnowledgeBaseDir: p.knowledgeBaseDir, DeskMeldPath: p.deskMeldPath, TerminalTarget: p.terminalTarget}, "", "  ")
 	if err != nil {
 		return err
 	}

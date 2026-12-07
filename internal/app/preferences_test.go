@@ -22,6 +22,13 @@ func TestPreferencesDefaultAndPersistence(t *testing.T) {
 	if err := preferences.SetKnowledgeBaseDir(knowledgeBaseDir); err != nil {
 		t.Fatal(err)
 	}
+	deskMeldPath := filepath.Join(dataDir, "DeskMeld.exe")
+	if err := preferences.SetDeskMeldPath(deskMeldPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := preferences.SetTerminalTarget("deskmeld"); err != nil {
+		t.Fatal(err)
+	}
 	reloaded, err := LoadPreferences(dataDir)
 	if err != nil {
 		t.Fatal(err)
@@ -31,6 +38,9 @@ func TestPreferencesDefaultAndPersistence(t *testing.T) {
 	}
 	if reloaded.KnowledgeBaseDir() != knowledgeBaseDir {
 		t.Fatalf("knowledge base directory = %q", reloaded.KnowledgeBaseDir())
+	}
+	if reloaded.DeskMeldPath() != deskMeldPath || reloaded.TerminalTarget() != "deskmeld" {
+		t.Fatalf("DeskMeld path/target = %q/%q", reloaded.DeskMeldPath(), reloaded.TerminalTarget())
 	}
 }
 

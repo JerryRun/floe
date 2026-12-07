@@ -555,7 +555,7 @@ func (w *desktopWorkspace) terminalButton(c *ui.Context, panel *desktopPanel) {
 			break
 		}
 	}
-	button := ui.Button(c, "").Label("打开 SSH").Tooltip("在 Windows Terminal 中打开 SSH").
+	button := ui.Button(c, "").Label("打开 SSH").Tooltip("在 "+map[string]string{"deskmeld": "DeskMeld", "windows-terminal": "Windows Terminal"}[w.preferences.TerminalTarget()]+" 中打开 SSH").
 		Size(35, 27).Gap(0).Padding(0).Border(0, ui.Transparent).Background(ui.Transparent).
 		Disabled(panel.busy || sessionID == "").Children(func() {
 		ui.Icon(c, iconTerminal).FontSize(18)
