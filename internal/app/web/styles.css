@@ -586,6 +586,9 @@ button.primary { border-color: #116a74; background: var(--accent); color: white;
 .preview-hosts > .editor-dialog > .editor-find { grid-row: 1; }
 .preview-hosts > .editor-dialog > .editor-workspace { grid-row: 2; }
 .preview-hosts > .editor-dialog > .editor-foot { grid-row: 3; }
+body.desktop-html-preview { min-width: 0; }
+.desktop-html-preview .app-shell { display: none; }
+.desktop-html-preview > .preview-hosts { height: 100%; }
 .preview-window-bar { min-width: 0; height: 30px; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; border-bottom: 1px solid var(--line); background: var(--chrome-dark); }
 .preview-window-actions { display: flex; align-items: center; padding: 0 4px; border-left: 1px solid var(--line); }
 .dialog-preview-tabs { min-width: 0; display: flex; align-items: stretch; overflow-x: auto; background: var(--chrome-dark); }

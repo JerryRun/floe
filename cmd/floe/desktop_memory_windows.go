@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/text/width"
 )
@@ -394,7 +395,16 @@ func (w *desktopWorkspace) memoryStreamView(c *ui.Context) {
 		return
 	}
 	state.streamList.Key = func(row int) any { return stream.Blocks[row].ID }
-	list := ui.List(c, &state.streamList, len(stream.Blocks), func(i int) {
+	list := ui.List(c, &state.streamList, len(stream.Blocks)).Grow(1).MinHeight(0).Padding(7, 0, 18).Selectable()
+	selection := list.SelectedTexts()
+	var selectionStart ui.Rect
+	rows := make(map[uint64]int)
+	showSecrets := state.showSecrets
+	list.CopyData(func(parts []ui.SelectedText) transfer.Data {
+		return transfer.TextData(memorySelectionText(parts, stream.Blocks, rows, showSecrets))
+	})
+	list.Rows(func(item ui.ListRow) {
+		i := item.Index
 		block := stream.Blocks[i]
 		ui.Column(c).FillWidth().Children(func() {
 			if i == 0 && stream.HasBefore {
@@ -404,7 +414,7 @@ func (w *desktopWorkspace) memoryStreamView(c *ui.Context) {
 				ui.Row(c).Height(25).Margin(5, 15, 4).AlignItems(ui.Center).
 					BorderWidth(1, 0, 0, 0).BorderColor(ui.Hex("#e5e8ea")).Children(func() {
 					label := memorySource(block.Source, block.SourcePath) + " · " + block.CreatedAt.Local().Format("06/01/02 15:04")
-					ui.Text(c, label).FontSize(10).TextColor(ui.Hex("#879096")).Grow(1)
+					ui.Text(c, label).FontSize(10).TextColor(ui.Hex("#879096")).Grow(1).Unselectable()
 					edit := ui.Button(c, "").Label("编辑").Height(23).Padding(0, 6).Gap(3).
 						Background(ui.Transparent).Border(0, ui.Transparent)
 					edit.Children(func() {
@@ -421,18 +431,25 @@ func (w *desktopWorkspace) memoryStreamView(c *ui.Context) {
 				row.Background(ui.Hex("#e2f2f4")).BorderWidth(0, 0, 0, 3).BorderColor(desktopTheme.Accent).Padding(0, 15)
 			}
 			row.Children(func() {
-				value := block.Text
-				if !state.showSecrets {
-					value = memorySecrets.ReplaceAllString(value, "${1}••••••••")
+				value := block.displayText(showSecrets)
+				text := ui.RichText(c, memorySpans(value, state.highlight)...).FillWidth().Font("Cascadia Code").FontSize(12).
+					LineHeight(1.65).TextColor(ui.Hex("#273036"))
+				rows[text.ID()] = i
+				if len(selection) > 0 && selection[0].ID == text.ID() {
+					selectionStart = text.Bounds()
 				}
-				ui.RichText(c, memorySpans(value, state.highlight)...).FillWidth().Font("Cascadia Code").FontSize(12).
-					LineHeight(1.65).TextColor(ui.Hex("#273036")).Selectable()
 			})
 			if i == len(stream.Blocks)-1 && stream.HasAfter {
 				memoryEdge(c, "向下滚动加载后续内容", "正在加载后续内容…", state.pageDirection == "after")
 			}
 		})
-	}).Grow(1).MinHeight(0).Padding(7, 0, 18)
+	})
+	if len(selection) > 0 && list.FocusWithin() {
+		if memoryCopyButton(c, selectionStart, list.Bounds()).Clicked() {
+			c.Services().WriteClipboard(memorySelectionText(selection, stream.Blocks, rows, showSecrets))
+			w.notify("选中文字已复制", false)
+		}
+	}
 	list.PopoverMenu(func(menu *ui.Menu) {
 		if menu.Item("显示敏感字段").Checked(state.showSecrets).Chosen() {
 			state.showSecrets = !state.showSecrets
@@ -458,12 +475,60 @@ func (w *desktopWorkspace) memoryStreamView(c *ui.Context) {
 	}
 }
 
+func (block desktopMemoryBlock) displayText(showSecrets bool) string {
+	if showSecrets {
+		return block.Text
+	}
+	return memorySecrets.ReplaceAllString(block.Text, "${1}••••••••")
+}
+
+func memorySelectionText(parts []ui.SelectedText, blocks []desktopMemoryBlock, rows map[uint64]int, showSecrets bool) string {
+	var lines []string
+	previous := -1
+	for _, part := range parts {
+		row, ok := rows[part.ID]
+		if ok && previous >= 0 {
+			// The virtual list only builds rows near the viewport and the focused row.
+			for i := previous + 1; i < row; i++ {
+				lines = append(lines, blocks[i].displayText(showSecrets))
+			}
+		}
+		lines = append(lines, string([]rune(part.Text)[part.Start:part.End]))
+		previous = -1
+		if ok {
+			previous = row
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func memoryCopyButton(c *ui.Context, start, viewport ui.Rect) ui.Element {
+	const width, height, gap = 58, 28, 6
+	top := start.Y - viewport.Y - height - gap
+	if top < gap {
+		top = start.Y + start.H - viewport.Y + gap
+	}
+	top = min(max(gap, top), max(gap, viewport.H-height-gap))
+	button := ui.Button(c, "").Label("复制").Absolute().Top(top).Left(max(gap, (viewport.W-width)/2)).
+		Size(width, height).ZIndex(1).KeepFocus().Gap(4).Radius(4).
+		Border(1, ui.Hex("#263f44")).Background(ui.Hex("#27474d")).
+		Shadow(0, 5, 16, 0, ui.RGBA(24, 40, 44, .24))
+	if button.Hovered() {
+		button.Background(ui.Hex("#1f3b40"))
+	}
+	button.Children(func() {
+		ui.Icon(c, iconCopy).FontSize(14).TextColor(ui.Hex("#ffffff"))
+		ui.Text(c, "复制").FontSize(11).TextColor(ui.Hex("#ffffff"))
+	})
+	return button
+}
+
 func memoryEdge(c *ui.Context, idle, loading string, busy bool) {
 	if busy {
 		idle = loading
 	}
 	ui.Text(c, idle).FillWidth().Padding(8, 15).TextAlign(ui.Center).
-		FontSize(10).TextColor(ui.Hex("#8a9499"))
+		FontSize(10).TextColor(ui.Hex("#8a9499")).Unselectable()
 }
 
 func (w *desktopWorkspace) pageMemory(before bool) {

@@ -134,9 +134,7 @@ func (d *desktopWindow) open() {
 	_ = w.window.SetIcon(desktopBrandPNG)
 	closing, discardEdits := false, false
 	w.window.OnClose(func(event *mygo.CloseEvent) {
-		if discardEdits || !slices.ContainsFunc(w.previews, func(item *desktopPreview) bool {
-			return item.code != nil && item.code.Buffer.Modified()
-		}) {
+		if discardEdits || !slices.ContainsFunc(w.previews, previewNeedsCloseCheck) {
 			return
 		}
 		event.PreventDefault()
@@ -144,18 +142,15 @@ func (d *desktopWindow) open() {
 			return
 		}
 		closing = true
-		go func() {
-			answer, err := w.ask(mygo.MessageOptions{
-				Type: mygo.MessageWarning, Message: "关闭窗口并放弃未保存的修改？", Buttons: []string{"取消", "关闭窗口"},
-			})
-			w.window.Update(func() {
-				closing = false
-				if err == nil && answer == 1 {
-					discardEdits = true
-					w.window.Close()
-				}
-			})
-		}()
+		w.confirmClosePreviews(w.previews, mygo.MessageOptions{
+			Type: mygo.MessageWarning, Message: "关闭窗口并放弃未保存的修改？", Buttons: []string{"取消", "关闭窗口"},
+		}, func(confirmed bool) {
+			closing = false
+			if confirmed {
+				discardEdits = true
+				w.window.Close()
+			}
+		})
 	})
 	w.window.OnBlur(func() { w.window.Update(w.closeWorkbenchPopups) })
 	w.window.OnFocus(func() {
@@ -180,7 +175,7 @@ func (d *desktopWindow) open() {
 			if preview.window != nil {
 				preview.window.Close()
 			}
-			preview.closeVideo()
+			preview.closeResources()
 		}
 		w.client.http.CloseIdleConnections()
 	})

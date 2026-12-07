@@ -5,7 +5,6 @@ import (
 	"math"
 	"net/url"
 	"path"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -189,12 +188,18 @@ func previewKindName(item *desktopPreview) string {
 		return "MP4"
 	case "pdf":
 		return "PDF"
+	case "html":
+		return "HTML"
 	default:
 		return "文本"
 	}
 }
 
 func (w *desktopWorkspace) previewSurface(c *ui.Context, item *desktopPreview) {
+	if item.kind == "html" {
+		w.htmlPreviewSurface(c, item)
+		return
+	}
 	if item.kind == "image" {
 		if c.Shortcut(0, ui.KeyLeft) {
 			w.stepPreviewImage(item, -1)
@@ -619,21 +624,14 @@ func (w *desktopWorkspace) stepPreviewImage(item *desktopPreview, delta int) {
 }
 
 func (w *desktopWorkspace) closeAllPreviews() {
-	if slices.ContainsFunc(w.previews, func(item *desktopPreview) bool {
-		return item.code != nil && item.code.Buffer.Modified()
-	}) {
-		go func() {
-			choice, err := w.ask(mygo.MessageOptions{
-				Type: mygo.MessageWarning, Message: "打开的文件有未保存的修改，确定全部关闭？",
-				Buttons: []string{"取消", "关闭全部"}, DestructiveButtons: []int{1},
-			})
-			if err == nil && choice == 1 {
-				w.window.Update(w.finishCloseAllPreviews)
-			}
-		}()
-		return
-	}
-	w.finishCloseAllPreviews()
+	w.confirmClosePreviews(w.previews, mygo.MessageOptions{
+		Type: mygo.MessageWarning, Message: "打开的文件有未保存的修改，确定全部关闭？",
+		Buttons: []string{"取消", "关闭全部"}, DestructiveButtons: []int{1},
+	}, func(confirmed bool) {
+		if confirmed {
+			w.finishCloseAllPreviews()
+		}
+	})
 }
 
 func (w *desktopWorkspace) finishCloseAllPreviews() {

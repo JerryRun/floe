@@ -108,7 +108,7 @@ nginx production
 
 双击 Windows 系统托盘图标，或在托盘菜单中选择「打开桌面窗口」，即可使用采用 MyGo 原生控件的桌面工作区。原生窗口依照 Web UI 的会话侧栏、双面板文件区和底部任务区排列，并连接同一个 Floe Core。托盘里的「在浏览器中打开」提供浏览器入口。关闭任一窗口后，Floe 继续在托盘运行。
 
-Windows 桌面版默认打开原生窗口。可运行 `Floe.exe --gui=false --no-open` 启动后台服务和托盘，再从托盘选择在浏览器中打开。桌面版的 HTML 文件以源码编辑器打开，网页渲染预览可在 WebUI 中使用。
+Windows 桌面版默认打开原生窗口。可运行 `Floe.exe --gui=false --no-open` 启动后台服务和托盘，再从托盘选择在浏览器中打开。双击 `.html` 或 `.htm` 文件后，点击编辑器右下方的「预览」即可分屏查看渲染结果。桌面版通过 Microsoft Edge WebView2 复用网页版的 HTML 编辑和预览界面。
 
 ### 3. 添加服务器
 

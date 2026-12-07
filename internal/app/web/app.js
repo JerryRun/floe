@@ -64,6 +64,8 @@ const MEMORY_SEARCH_HISTORY_LIMIT = 100;
 const BOOKMARKS_STORAGE = "floe.bookmarks.v1";
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+const desktopHTMLPreview = location.pathname === "/desktop/html-preview";
+if (desktopHTMLPreview) document.body.classList.add("desktop-html-preview");
 let editorPreviewTimer = 0;
 let memorySearchTimer = 0;
 let memorySearchHistoryMutation = Promise.resolve();
@@ -1541,6 +1543,7 @@ async function renderHTMLPreview() {
   const active = state.editor;
   if (active?.previewKind !== "html" || !active.previewOpen) return;
   const sequence = ++active.htmlPreviewSequence;
+  const token = active.htmlPreviewToken;
   const message = $("#htmlPreviewMessage");
   message.textContent = "正在渲染 HTML…";
   message.classList.remove("hidden");
@@ -1549,10 +1552,13 @@ async function renderHTMLPreview() {
       method: "POST",
       body: JSON.stringify({
         provider: active.provider, path: active.path, content: $("#editorContent").value,
-        token: active.htmlPreviewToken,
+        token,
       }),
     });
-    if (state.editor !== active || sequence !== active.htmlPreviewSequence || !active.previewOpen) return;
+    if (state.editor !== active || sequence !== active.htmlPreviewSequence || !active.previewOpen) {
+      if (result.token !== token) deleteHTMLPreviewToken(result.token);
+      return;
+    }
     active.htmlPreviewToken = result.token;
     $("#htmlPreviewFrameContent").src = `${result.url}?render=${sequence}`;
   } catch (error) {
@@ -1566,6 +1572,10 @@ function releaseHTMLPreview(editor) {
   const token = editor?.htmlPreviewToken;
   if (!token) return;
   editor.htmlPreviewToken = "";
+  deleteHTMLPreviewToken(token);
+}
+
+function deleteHTMLPreviewToken(token) {
   fetch(`/api/v1/files/html-preview/${encodeURIComponent(token)}`, { method: "DELETE", keepalive: true }).catch(() => {});
 }
 
@@ -1934,7 +1944,7 @@ async function saveEditor() {
 	active.mixedNewlines = Boolean(result.mixed_newlines);
 	active.size = result.size;
     toast("文件已保存");
-	await loadPanel(active.side);
+	if (!desktopHTMLPreview) await loadPanel(active.side);
   } catch (error) { toast(error.message, "error"); }
 	finally { active.saving = false; if (state.editor === active) updateEditorStatus(); else button.disabled = false; }
 }
@@ -2179,6 +2189,13 @@ function activatePreview(id) {
 }
 
 function hostPreviewDialog(kind) {
+  if (desktopHTMLPreview) {
+    const dialog = previewDialogFor(kind);
+    const hosts = previewHosts();
+    if (dialog.parentElement !== hosts) hosts.append(dialog);
+    if (!dialog.open) dialog.show();
+    return;
+  }
   if (state.preview.host === "panel") { mountPreviewInPanel(kind); return; }
   const dialog = previewDialogFor(kind);
   for (const otherKind of Object.keys(PREVIEW_DIALOGS)) {
@@ -4154,6 +4171,18 @@ function initializePreviewResize() {
 }
 
 async function main() {
+  if (desktopHTMLPreview) {
+    const params = new URLSearchParams(location.search);
+    const provider = params.get("provider"), path = params.get("path");
+    if (!provider || !path || !isHTMLPath(path)) {
+      toast("请选择 HTML 文件", "error");
+      return;
+    }
+    document.body.append(previewHosts());
+    initializeHTMLViewportResize();
+    await openEditor("left", { path }, provider);
+    return;
+  }
   try {
     await loadProviders(false); await loadBookmarks(); await loadTransferTemplates(); initializeWorkspace(); renderSessionTree();
 	    bindPanel("left"); bindPanel("right"); renderTabs("left"); renderTabs("right");
@@ -4280,7 +4309,7 @@ $("#editorPosition").addEventListener("click", jumpToEditorLine);
 $("#editorDialog").addEventListener("cancel", (event) => {
   event.preventDefault();
   if (state.editor?.previewFocus) toggleHTMLPreviewFocus(false);
-  else requestCloseEditor();
+  else if (!desktopHTMLPreview) requestCloseEditor();
 });
 $("#syntaxMode").addEventListener("change", refreshEditorHighlight);
 $("#queueToggle").addEventListener("click", () => {
@@ -4448,6 +4477,13 @@ document.addEventListener("mousedown", (event) => {
   if (!event.target.closest("#memorySearchWrap")) setMemorySearchHistoryOpen(false);
 });
 document.addEventListener("keydown", (event) => {
+  if (desktopHTMLPreview) {
+    if (event.key === "Escape" && !event.defaultPrevented && state.editor?.previewFocus) {
+      event.preventDefault();
+      toggleHTMLPreviewFocus(false);
+    }
+    return;
+  }
   if (event.key === "Escape" && $("#transferQueue").classList.contains("toolbox-fullscreen")) {
     event.preventDefault();
     FloeToolbox.fullscreen(false);
@@ -4487,6 +4523,11 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (locateEntryByKey(state.activePane, event.key)) event.preventDefault();
+});
+window.addEventListener("pagehide", () => {
+  if (!desktopHTMLPreview) return;
+  clearTimeout(editorPreviewTimer);
+  releaseHTMLPreview(state.editor);
 });
 window.addEventListener("blur", () => { hideContextMenu(); hideLocalTree(); hideBookmarkMenu(); hideTerminalMenu(); pauseActiveMedia(); });
 document.addEventListener("visibilitychange", () => { if (document.hidden) pauseActiveMedia(); });

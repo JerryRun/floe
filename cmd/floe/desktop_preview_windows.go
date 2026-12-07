@@ -41,6 +41,7 @@ type desktopPreview struct {
 
 	syntaxMode string
 	pdf        *desktopPDF
+	html       *mygo.WebView
 
 	window *mygo.Window
 }
@@ -81,6 +82,8 @@ func (w *desktopWorkspace) openPreview(panel *desktopPanel, entry core.Entry) {
 		}
 	case ".pdf":
 		item.kind = "pdf"
+	case ".html", ".htm":
+		item.kind = "html"
 	case ".md", ".markdown":
 		item.kind = strings.ToLower(path.Ext(entry.Name))
 		item.render = true
@@ -115,6 +118,10 @@ func (w *desktopWorkspace) selectPreview(index int) {
 
 func (w *desktopWorkspace) reloadPreview(item *desktopPreview) {
 	if item.busy {
+		return
+	}
+	if item.kind == "html" {
+		w.reloadHTMLPreview(item)
 		return
 	}
 	if item.code != nil && item.code.Buffer.Modified() {
@@ -277,6 +284,10 @@ func (w *desktopWorkspace) detachPreview(item *desktopPreview) {
 }
 
 func (item *desktopPreview) closeResources() {
+	if item.html != nil {
+		item.html.Destroy()
+		item.html = nil
+	}
 	if item.pdf != nil {
 		item.pdf.cancel()
 	}
@@ -316,16 +327,13 @@ func (w *desktopWorkspace) closePreview(item *desktopPreview) {
 			return
 		}
 	}
-	if item.code == nil || !item.code.Buffer.Modified() {
-		finish()
-		return
-	}
-	go func() {
-		choice, err := w.ask(mygo.MessageOptions{Type: mygo.MessageWarning, Message: "放弃未保存的修改？", Buttons: []string{"取消", "放弃修改"}})
-		if err == nil && choice == 1 {
-			w.window.Update(finish)
+	w.confirmClosePreviews([]*desktopPreview{item}, mygo.MessageOptions{
+		Type: mygo.MessageWarning, Message: "放弃未保存的修改？", Buttons: []string{"取消", "放弃修改"},
+	}, func(confirmed bool) {
+		if confirmed {
+			finish()
 		}
-	}()
+	})
 }
 
 func (c *desktopClient) readBytes(ctx context.Context, endpoint string, limit int64) ([]byte, error) {
