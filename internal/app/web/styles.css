@@ -285,8 +285,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .memory-toolbar > button .material-symbols-rounded { font-size: 16px; }
 #memoryFullscreen { width: 31px; justify-content: center; padding: 0; }
 .memory-workspace { min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(230px, 36%) minmax(0, 1fr); }
-.memory-results { min-width: 0; min-height: 0; overflow-y: auto; border-right: 1px solid var(--line); background: var(--panel); }
-.memory-result { width: 100%; min-width: 0; display: block; border: 0; border-bottom: 1px solid var(--line-soft); padding: 8px 10px 7px; background: transparent; text-align: left; }
+.memory-results { min-width: 0; min-height: 0; overflow-y: auto; border-right: 1px solid var(--line); background: var(--panel); -webkit-user-select: text; user-select: text; }
+.memory-result { width: 100%; min-width: 0; display: block; border: 0; border-bottom: 1px solid var(--line-soft); padding: 8px 10px 7px; background: transparent; text-align: left; -webkit-user-select: text; user-select: text; }
 .memory-result:hover { background: var(--hover); }
 .memory-result.selected { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
 .memory-result-snippet { overflow: hidden; color: #303a40; font-size: 11px; font-weight: 550; line-height: 1.48; white-space: pre-line; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
@@ -295,7 +295,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .memory-empty { height: 100%; min-height: 90px; display: grid; place-content: center; gap: 5px; padding: 18px; color: var(--muted); text-align: center; }
 .memory-empty strong { color: #47565d; font-size: 12px; }
 .memory-empty button { justify-self: center; height: 26px; margin-top: 5px; border: 1px solid var(--line); background: var(--panel); }
-.memory-detail { min-width: 0; min-height: 0; overflow: auto; background: #fbfcfc; }
+.memory-detail { min-width: 0; min-height: 0; overflow: auto; background: #fbfcfc; -webkit-user-select: text; user-select: text; }
 .memory-detail-empty { height: 100%; min-height: 90px; display: grid; place-content: center; padding: 18px; color: var(--muted); text-align: center; }
 .memory-stream { min-height: 100%; padding: 7px 0 18px; background: var(--panel); }
 .memory-source-marker { min-height: 25px; display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 10px 15px 5px; padding-top: 7px; border-top: 1px solid var(--line-soft); color: #879096; font-size: 10px; }
@@ -314,7 +314,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .memory-document-actions button:hover, .memory-editor-actions button:hover { border-color: var(--accent); color: var(--accent); }
 .memory-document-actions button.danger:hover { border-color: var(--danger); color: var(--danger); }
 .memory-content { margin: 0; padding: 13px 15px 18px; overflow-wrap: anywhere; color: #273036; font: 12px/1.65 var(--mono); }
-.memory-content-line { min-height: 1.65em; border-left: 3px solid transparent; padding: 0 18px; color: #273036; font: 12px/1.65 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.memory-content-line { min-height: 1.65em; border-left: 3px solid transparent; padding: 0 18px; color: #273036; font: 12px/1.65 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
 .memory-content-line mark { padding: 0 1px; background: #ffe79a; color: inherit; }
 .memory-content-line.memory-context-hit { border-left-color: var(--accent); background: #e2f2f4; }
 .memory-sensitive-note { display: flex; align-items: center; gap: 6px; padding: 5px 12px; border-top: 1px solid #eadfb8; background: #fff9e8; color: #795e19; font-size: 10px; }
