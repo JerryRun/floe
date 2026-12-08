@@ -18,6 +18,12 @@
 </p>
 
 <p align="center">
+  <a href="https://awesomemygo.dev/apps/floe">
+    <img src="https://awesomemygo.dev/badge.svg" alt="Listed on Awesome MyGo">
+  </a>
+</p>
+
+<p align="center">
   Windows x64 · Portable · No installation required · Open source
 </p>
 
