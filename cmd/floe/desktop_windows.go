@@ -28,6 +28,8 @@ import (
 	"golang.org/x/text/language"
 )
 
+const desktopWindowTitle = "Floe · 文件工作区"
+
 type desktopWindow struct {
 	url         string
 	statePath   string
@@ -126,7 +128,7 @@ func (d *desktopWindow) open() {
 		height = min(height, workArea.Height)
 	}
 	w.window = mygo.NewWindow(mygo.WindowOptions{
-		Title: "Floe · 文件工作区", Width: width, Height: height,
+		Title: desktopWindowTitle, Width: width, Height: height,
 		MinWidth: min(860, width), MinHeight: min(480, height),
 		Maximized: true, Content: ui.View(w.view),
 	})

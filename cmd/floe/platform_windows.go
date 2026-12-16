@@ -23,10 +23,13 @@ import (
 var trayIcon []byte
 
 const (
+	floeTrayWindowClass = "FloeTrayWindow"
+
 	wmClose         = 0x0010
 	wmLButtonDblClk = 0x0203
 	wmRButtonUp     = 0x0205
 	wmAppTray       = 0x8001
+	wmShowDesktop   = 0x8002
 
 	csDblClks = 0x0008
 
@@ -83,6 +86,9 @@ var (
 	procTrackPopupMenu      = user32.NewProc("TrackPopupMenu")
 	procGetDoubleClickTime  = user32.NewProc("GetDoubleClickTime")
 	procGetCursorPos        = user32.NewProc("GetCursorPos")
+	procFindWindow          = user32.NewProc("FindWindowW")
+	procIsIconic            = user32.NewProc("IsIconic")
+	procShowWindow          = user32.NewProc("ShowWindow")
 	procSetForegroundWindow = user32.NewProc("SetForegroundWindow")
 	procShellNotifyIcon     = shell32.NewProc("Shell_NotifyIconW")
 	procGetModuleHandle     = kernel32.NewProc("GetModuleHandleW")
@@ -157,7 +163,56 @@ func acquireSingleInstance() (func(), bool, error) {
 }
 
 func platformAlreadyRunning() {
-	messageBox("Floe 已在运行。\n\n请从 Windows 托盘区打开 Floe。", windows.MB_OK|windows.MB_ICONINFORMATION)
+	// The second launch is the foreground process, so it is the one Windows
+	// allows to bring the first instance's window forward.
+	deadline := time.Now().Add(5 * time.Second)
+	trayWindow := uintptr(0)
+	for {
+		if window := findWindowByTitle(desktopWindowTitle); window != 0 {
+			activateWindow(window)
+			return
+		}
+		if trayWindow == 0 {
+			trayWindow = findWindowByClass(floeTrayWindowClass)
+			if trayWindow != 0 {
+				// The native window may have been closed to the tray; ask the
+				// running instance to reopen or restore it.
+				_, _, _ = procPostMessage.Call(trayWindow, wmShowDesktop, 0, 0)
+			}
+		}
+		if time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func findWindowByClass(className string) uintptr {
+	class, err := windows.UTF16PtrFromString(className)
+	if err != nil {
+		return 0
+	}
+	window, _, _ := procFindWindow.Call(uintptr(unsafe.Pointer(class)), 0)
+	return window
+}
+
+func findWindowByTitle(title string) uintptr {
+	text, err := windows.UTF16PtrFromString(title)
+	if err != nil {
+		return 0
+	}
+	window, _, _ := procFindWindow.Call(0, uintptr(unsafe.Pointer(text)))
+	return window
+}
+
+func activateWindow(window uintptr) {
+	iconic, _, _ := procIsIconic.Call(window)
+	if iconic != 0 {
+		_, _, _ = procShowWindow.Call(window, windows.SW_RESTORE)
+	} else {
+		_, _, _ = procShowWindow.Call(window, windows.SW_SHOW)
+	}
+	_, _, _ = procSetForegroundWindow.Call(window)
 }
 
 func platformFatal(message string) {
@@ -228,7 +283,7 @@ func newNativeTray(server *app.Server, preferences *app.Preferences) (*nativeTra
 	if instance == 0 {
 		return nil, fmt.Errorf("get module handle: %w", instanceErr)
 	}
-	className, _ := windows.UTF16PtrFromString("FloeTrayWindow")
+	className, _ := windows.UTF16PtrFromString(floeTrayWindowClass)
 	wc := windowClassEx{
 		Size: uint32(unsafe.Sizeof(windowClassEx{})), Style: csDblClks,
 		WindowProc: windows.NewCallback(trayWindowProc), Instance: instance,
@@ -304,6 +359,11 @@ func trayWindowProc(window uintptr, message uint32, wParam, lParam uintptr) uint
 			activeTray.desktop.open()
 		} else if event == wmRButtonUp && activeTray != nil {
 			activeTray.showMenu()
+		}
+		return 0
+	case wmShowDesktop:
+		if activeTray != nil && activeTray.desktop != nil {
+			activeTray.desktop.open()
 		}
 		return 0
 	case wmClose:
