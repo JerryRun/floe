@@ -74,7 +74,11 @@ func (w *desktopWorkspace) view(c *ui.Context) {
 			}
 		})
 		w.fileDialogView(c)
-		w.sessionDialog(c)
+		if w.nodes.open {
+			w.nodeDialog(c)
+		} else {
+			w.sessionDialog(c)
+		}
 		w.templateDialog(c)
 		w.templateChooser(c)
 		w.memoryDialog(c)
@@ -372,6 +376,7 @@ func (w *desktopWorkspace) panelContents(c *ui.Context, panel, other *desktopPan
 			}
 			ui.Text(c, label).FontSize(11).TextColor(theme.TextMuted).SingleLine().Tooltip(strings.Join(names, "\n"))
 		}
+		w.routeStatus(c, panel)
 	})
 
 }

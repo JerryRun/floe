@@ -7,7 +7,7 @@
   <title>Floe</title>
   <link rel="icon" type="image/png" href="/assets/floe-64.png?v=3">
   <link rel="stylesheet" href="/assets/vendor/pdfjs/web/pdf_viewer.css">
-  <link rel="stylesheet" href="/styles.css?v=20">
+  <link rel="stylesheet" href="/styles.css?v=24">
   <link rel="stylesheet" href="/workbench-extras.css?v=21">
 </head>
 <body>
@@ -20,7 +20,7 @@
         <button type="button" class="sidebar-tab active" data-sidebar-tab="sessions" role="tab" aria-selected="true">服务器</button>
         <button type="button" class="sidebar-tab" data-sidebar-tab="publishes" role="tab" aria-selected="false">发布任务 <span id="publishTaskCount"></span></button>
       </div>
-      <div class="session-search"><span class="material-symbols-rounded" aria-hidden="true">search</span><input id="sessionSearch" placeholder="搜索会话"><button id="sidebarAdd" title="添加会话" aria-label="添加会话"><span class="material-symbols-rounded" aria-hidden="true">add</span></button></div>
+      <div class="session-search"><span class="material-symbols-rounded" aria-hidden="true">search</span><input id="sessionSearch" placeholder="搜索会话"><button id="sidebarFRP" title="管理 FRP 节点" aria-label="管理 FRP 节点"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 4h18v6H3zM3 14h18v6H3zM6 7h2M6 17h2"/></svg></button><button id="sidebarAdd" title="添加会话" aria-label="添加会话"><span class="material-symbols-rounded" aria-hidden="true">add</span></button></div>
       <div class="sidebar-content">
         <div class="session-tree" id="sessionTree"></div>
         <div class="publish-task-pane" id="publishTaskPane" hidden>
@@ -212,17 +212,46 @@
       <div class="dialog-title"><h2 id="connectionDialogTitle">添加会话</h2><button type="button" class="dialog-close" aria-label="关闭"><span class="material-symbols-rounded" aria-hidden="true">close</span></button></div>
       <div class="form-grid">
         <input type="hidden" name="id">
-        <label>协议<select name="protocol" id="connectionProtocol"><option value="sftp">SFTP</option><option value="ftp">FTP</option></select></label>
-        <label>端口<input name="port" type="number" value="22" min="1" max="65535"></label>
-        <label class="wide">名称<input name="name" placeholder="生产服务器"></label>
-        <label class="wide">分组
+        <div class="session-identity wide">
+        <label>名称<input name="name" placeholder="生产服务器"></label>
+        <label>分组
           <span class="editable-select" id="sessionGroupControl">
             <input name="group" value="我的会话" autocomplete="off" role="combobox" aria-autocomplete="none" aria-controls="sessionGroupMenu" aria-expanded="false">
             <button type="button" title="选择已有分组" aria-label="选择已有分组" tabindex="-1"><span class="material-symbols-rounded" aria-hidden="true">expand_more</span></button>
             <span class="editable-select-menu" id="sessionGroupMenu" role="listbox"></span>
           </span>
         </label>
-        <label class="wide">主机<input name="host" placeholder="192.168.1.20"></label>
+        <label>协议<select name="protocol" id="connectionProtocol"><option value="sftp">SFTP</option><option value="ftp">FTP</option></select></label>
+        </div>
+        <div class="wide">连接方式
+          <div id="frpModes" role="group" aria-label="连接方式">
+            <button type="button" data-mode="direct">直接连接</button><button type="button" data-mode="auto">FRP 自动</button>
+            <button type="button" data-mode="xtcp">FRP XTCP</button><button type="button" data-mode="stcp">FRP STCP</button>
+          </div><small id="frpHint"></small>
+        </div>
+        <div id="directEndpoint" class="wide frp-fields">
+          <label>主机<input name="host" placeholder="192.168.1.20"></label>
+          <label>端口<input name="port" type="number" value="22" min="1" max="65535"></label>
+        </div>
+        <div id="frpFields" class="wide frp-fields" hidden>
+          <strong class="wide frp-section">FRP 隧道</strong>
+          <label class="wide">FRP 节点<span class="form-path-row"><select id="frpNode"></select><button type="button" id="manageNodes">管理节点</button></span></label>
+          <small class="wide">代理名称填写 serverName（FRP 管理器的「域名」列），不是本地 Visitor 名称。</small>
+          <label id="xNameField">XTCP 代理名称<input id="xName"></label>
+          <label id="xKeyField">XTCP 访问密钥<input id="xKey" type="password" autocomplete="new-password"></label>
+          <label id="sNameField"><span id="sNameLabel">STCP 代理名称</span><input id="sName"></label>
+          <label id="sKeyField">STCP 访问密钥<input id="sKey" type="password" autocomplete="new-password"></label>
+          <label id="sharedField" class="keepalive-toggle"><input type="checkbox" id="sharedKey" checked>与 XTCP 使用相同的访问密钥</label>
+          <details class="wide"><summary>高级设置</summary><div class="frp-fields">
+            <label>代理所属用户<input id="serverUser" placeholder="默认使用节点用户"></label>
+            <label id="waitField">P2P 等待时间（毫秒）<input type="number" id="frpWait" min="1" max="20000" value="3000"></label>
+            <label id="p2pField">P2P 传输协议<select id="p2pProtocol"><option value="quic">QUIC</option><option value="kcp">KCP</option></select></label>
+            <label>本地监听端口<input type="number" id="bindPort" min="1" max="65535" placeholder="自动分配，仅本机可访问"></label>
+            <label id="keepField" class="keepalive-toggle"><input type="checkbox" id="keepTunnel">保持 P2P 隧道在线</label>
+            <label class="keepalive-toggle"><input type="checkbox" id="compressTunnel">启用 FRP 压缩</label>
+          </div></details>
+        </div>
+        <strong class="wide frp-section" id="loginHeading">SSH 登录</strong>
         <label>用户名<input name="user" autocomplete="username"></label>
         <label id="authMethodField">登录方式<select name="auth_method" id="connectionAuthMethod"><option value="password">密码</option><option value="key">SSH 密钥</option></select></label>
         <label class="wide" id="passwordField"><span id="passwordFieldLabel">密码</span><input name="password" type="password" autocomplete="current-password"></label>
@@ -231,15 +260,38 @@
           <small id="privateKeySelection">请选择客户端私钥，不能使用 .pub 公钥文件</small>
         </label>
         <input id="privateKeyUpload" type="file" hidden>
-        <label class="wide keepalive-toggle" id="sshKeepAliveToggle"><input name="ssh_keep_alive" type="checkbox"><span>启用 SSH 心跳保活</span></label>
+        <label class="keepalive-toggle" id="sshKeepAliveToggle"><input name="ssh_keep_alive" type="checkbox"><span>启用 SSH 心跳保活</span></label>
+        <label class="keepalive-toggle" id="terminalAutoPasswordToggle"><input name="terminal_auto_password" type="checkbox" checked><span>Windows Terminal 自动输入已保存密码</span></label>
         <div class="wide keepalive-fields hidden" id="sshKeepAliveFields">
           <label>心跳间隔（秒）<input name="server_alive_interval" type="number" value="60" min="5" max="3600"></label>
           <label>允许失败次数<input name="server_alive_count_max" type="number" value="3" min="1" max="20"></label>
         </div>
-        <label class="wide keepalive-toggle" id="terminalAutoPasswordToggle"><input name="terminal_auto_password" type="checkbox" checked><span>Windows Terminal 自动输入已保存密码</span></label>
-        <input type="hidden" name="fingerprint">
+        <input type="hidden" name="fingerprint"><div class="wide frp-result" id="sessionResult" role="status" hidden></div>
       </div>
-      <div class="dialog-actions"><button type="button" class="dialog-cancel">取消</button><button type="submit" value="save">保存</button><button type="submit" class="primary" value="connect">保存并连接</button></div>
+      <div class="dialog-actions"><button type="button" id="testSession">测试连接</button><button type="button" class="dialog-cancel">取消</button><button type="submit" value="save">保存</button><button type="submit" class="primary" value="connect">保存并连接</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="nodeDialog" class="dialog">
+    <form id="nodeForm">
+      <div class="dialog-title"><h2>管理 FRP 节点</h2><button type="button" data-dismiss aria-label="关闭">×</button></div>
+      <div class="node-editor">
+        <div class="node-sidebar"><div>节点列表<button type="button" id="addNode">＋ 新增节点</button></div><div id="nodeList"></div></div>
+        <div class="form-grid">
+          <label class="wide">节点名称<input id="nodeName" required placeholder="公司公网服务器"></label>
+          <label>服务器地址<input id="nodeHost" required placeholder="frp.example.com"></label>
+          <label>端口<input id="nodePort" required type="number" min="1" max="65535" value="7000"></label>
+          <label>认证方式<select><option>Token</option></select></label>
+          <label>FRP 用户（选填）<input id="nodeUser"></label>
+          <label class="wide">认证令牌（Token）<input type="password" autocomplete="new-password" id="nodeToken"></label>
+          <label class="wide keepalive-toggle"><input type="checkbox" id="nodeTLS" checked>启用 TLS 加密</label>
+          <details class="wide"><summary>高级设置</summary>
+          <label class="keepalive-toggle"><input type="checkbox" id="verifyTLS">使用系统 CA 校验 FRP 服务器证书</label>
+          <label>STUN 服务器<input id="nodeSTUN" placeholder="使用默认地址"></label></details>
+          <div class="wide frp-result" id="nodeRefs"></div><div class="wide frp-result" id="nodeResult" role="status" hidden></div>
+        </div>
+      </div>
+      <div class="dialog-actions"><button type="button" id="testNode">测试节点</button><button type="button" id="removeNode">删除节点</button><button type="button" data-dismiss>取消</button><button class="primary" id="saveNode">保存并使用</button></div>
     </form>
   </dialog>
 
@@ -419,7 +471,8 @@
   <script src="/codecs.js?v=20" defer></script>
   <script src="/workbench-data.js?v=21" defer></script>
   <script src="/preview-reload.js?v=20" defer></script>
-  <script src="/app.js?v=20" defer></script>
+  <script src="/frp.js?v=1" defer></script>
+  <script src="/app.js?v=24" defer></script>
   <script src="/pdf-preview.js?v=20" defer></script>
   <script src="/data-tools.js?v=23" defer></script>
   <script src="/toolbox.js?v=21" defer></script>

@@ -621,3 +621,63 @@ body.desktop-html-preview { min-width: 0; }
   .column-head span:last-child, .file-entry.list .file-mode { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* Session transport and shared FRP nodes */
+.session-search { grid-template-columns:24px minmax(0,1fr) 25px 25px; }
+#connectionDialog { width:644px; }
+#nodeDialog { width:734px; }
+#connectionForm, #nodeForm { display:flex; flex-direction:column; max-height:calc(100vh - 48px); }
+#connectionForm > .form-grid, .node-editor { min-height:0; overflow:auto; }
+#connectionForm .dialog-title, #connectionForm .dialog-actions, #nodeForm .dialog-title, #nodeForm .dialog-actions { flex-shrink:0; }
+#connectionForm > .form-grid, .frp-fields { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 16px; }
+#connectionForm .wide, #nodeForm .wide { grid-column:1/-1; }
+.session-identity, .frp-fields { display:grid; }
+.session-identity { grid-template-columns:1.2fr 1fr 110px; gap:14px; }
+#directEndpoint { grid-template-columns:1fr 120px; }
+#frpModes { display:flex; margin:5px 0; }
+#frpModes button { flex:1; height:32px; border:1px solid var(--line); margin-left:-1px; background:white; }
+#frpModes button[aria-pressed=true] { background:var(--accent-soft); color:#106973; border-color:var(--accent); position:relative; font-weight:600; }
+#frpModes button[aria-pressed=true]::before { content:'✓　'; }
+#frpModes button:disabled { color:var(--muted); background:var(--chrome); cursor:default; }
+#frpHint { font-size:12px; color:#586770; }
+.frp-section { display:flex; align-items:center; gap:9px; color:#106973; }
+.frp-section::after { content:''; flex:1; border-top:1px solid var(--line-soft); }
+#frpFields .form-path-row { display:flex; gap:8px; }
+#frpNode { flex:1; min-width:0; }
+#manageNodes, .form-grid summary { color:#106973; cursor:pointer; }
+#sharedField { align-self:end; height:29px; }
+#frpFields details > div { background:#f5f8f9; padding:10px; margin-top:7px; }
+#connectionForm [hidden], #nodeForm [hidden] { display:none; }
+#testSession,#removeNode { margin-right:auto; }
+#nodeDialog .dialog-actions [data-dismiss] { margin-left:auto; }
+.node-editor { display:grid; grid-template-columns:220px 1fr; }
+.node-sidebar { background:#f7f9fa; border-right:1px solid var(--line); min-width:0; }
+.node-sidebar > div:first-child { display:flex; justify-content:space-between; padding:14px 12px; font-weight:600; }
+.node-sidebar button,.frp-route,.frp-detail button { background:none; color:#106973; border:none; }
+#nodeList button { display:block; text-align:left; padding:12px 14px; width:100%; color:var(--text); font-weight:600; border-left:3px solid transparent; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+#nodeList small { display:block; color:var(--muted); font-weight:400; margin-top:4px; overflow:hidden; text-overflow:ellipsis; }
+#nodeList button:hover, #frpModes button:enabled:hover { background:var(--hover); }
+#nodeList button.selected { background:var(--accent-soft); border-color:var(--accent); }
+.frp-result, .frp-detail footer { padding:9px; font-size:12px; background:#edf6f7; color:#225d65; overflow-wrap:anywhere; }
+.frp-result.error { color:#973528; background:#fff0ec; }
+.frp-tag { margin-left:auto; background:#e2f4ef; color:#116656; padding:1px 5px; border-radius:2px; font-size:11px; border:1px solid #b8ded5; }
+.frp-tag.stcp,.frp-detail footer.stcp { background:#fff4dd; color:#905614; border-color:#eed4a5; }
+.frp-route { font-size:12px; margin-left:auto; white-space:nowrap; }
+.frp-route.stcp {color:#905614;}
+.frp-detail { position:fixed; inset:auto; margin:0; width:380px; border:1px solid #acb8bd; box-shadow:0 6px 22px #25384324; color:var(--text); padding:0; font-size:13px; overflow-wrap:anywhere; }
+.frp-detail header { display:flex; justify-content:space-between; font-weight:600; padding:10px 16px; }
+.frp-diagram { display:flex; align-items:center; background:#f7fafb; padding:16px; color:#106973; }
+.frp-diagram span { display:flex; align-items:center; min-width:0; }
+.frp-diagram span + span { flex:auto; }
+.frp-diagram span + span::before { content:'→'; flex:1; text-align:center; margin:0 8px; }
+.frp-detail dl { display:grid; grid-template-columns:80px 1fr; gap:8px; padding:0 16px; }
+.frp-detail dt { color:var(--muted); }
+.frp-detail dd { margin:0; }
+.frp-detail footer { margin:0 16px 14px; }
+
+@media (max-height:800px) {
+  #connectionForm > .form-grid, .frp-fields { row-gap:6px; }
+  #connectionForm > .form-grid { padding:10px 16px; }
+}
+.frp-tag { flex-shrink:0; }
+#nodeList { max-height:340px; overflow:auto; }

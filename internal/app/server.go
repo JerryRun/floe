@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -45,6 +46,7 @@ type Server struct {
 	templates       *transferTemplateStore
 	transfers       *core.TransferEngine
 	connectProvider func(core.ConnectRequest) (core.ProviderInfo, error)
+	sessionLocks    [64]sync.Mutex
 	activity        *activityLog
 	askPassMu       sync.Mutex
 	askPassTokens   map[string]askPassSecret
@@ -175,6 +177,7 @@ func (s *Server) Start(address string) (string, <-chan error, error) {
 	monitorContext, cancelMonitor := context.WithCancel(context.Background())
 	s.monitorCancel = cancelMonitor
 	go s.monitorTransferActivity(monitorContext)
+	go s.monitorTunnels(monitorContext)
 	return s.origin + "/", done, nil
 }
 
@@ -316,6 +319,21 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		s.saveMemory(w, r, strings.TrimPrefix(r.URL.Path, "/api/v1/memories/"))
 	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v1/memories/"):
 		s.deleteMemory(w, r)
+	case (r.Method == http.MethodGet || r.Method == http.MethodPost) && r.URL.Path == "/api/v1/frp/nodes",
+		r.Method == http.MethodPost && r.URL.Path == "/api/v1/frp/nodes/test",
+		r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v1/frp/nodes/"):
+		s.frpNodes(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/frp/active":
+		var ids []string
+		if !decodeJSON(w, r, &ids) {
+			return
+		}
+		for _, id := range ids {
+			s.manager.Get(id)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions/test":
+		s.testConnection(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions":
 		s.saveSession(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions/private-key":
@@ -724,6 +742,7 @@ func (s *Server) providers() []core.ProviderInfo {
 			// The live provider intentionally exposes only its safe runtime
 			// identity. Merge the saved, non-secret connection fields so the
 			// client can show a useful tooltip without another request.
+			connected[index].FRPMode = saved.FRPMode
 			connected[index].Host = saved.Host
 			connected[index].Port = saved.Port
 			connected[index].User = saved.User
@@ -737,11 +756,22 @@ func (s *Server) providers() []core.ProviderInfo {
 	return connected
 }
 
+// Serialize edits, interactive connections and transfer recovery for the same
+// session without holding the store lock across an FRP/SSH handshake.
+var sessionLockSeed = maphash.MakeSeed()
+
+func (s *Server) lockSession(id string) func() {
+	mu := &s.sessionLocks[maphash.String(sessionLockSeed, id)%uint64(len(s.sessionLocks))]
+	mu.Lock()
+	return mu.Unlock
+}
+
 func (s *Server) saveSession(w http.ResponseWriter, r *http.Request) {
 	var req core.ConnectRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	defer s.lockSession(req.ID)()
 	provider, err := s.sessionStore.Save(req)
 	if err != nil {
 		s.activity.Add("error", "session", "保存会话失败", err.Error())
@@ -830,6 +860,7 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "SESSION_NOT_FOUND", "会话不存在", "")
 		return
 	}
+	defer s.lockSession(id)()
 	details, err := s.sessionStore.Details(id)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "SESSION_NOT_FOUND", "会话不存在", err.Error())
@@ -850,8 +881,10 @@ func (s *Server) connectSaved(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "SESSION_NOT_FOUND", "会话不存在", "")
 		return
 	}
+	defer s.lockSession(id)()
 	if provider, ok := s.manager.Get(id); ok {
-		writeJSON(w, http.StatusOK, core.ProviderInfo{
+		target, _ := s.manager.Target(id)
+		writeJSON(w, http.StatusOK, core.ProviderInfo{Route: target.Route,
 			ID: provider.ID(), Name: provider.Name(), Kind: provider.Kind(), Group: provider.Group(),
 			Location: provider.Location(), Connected: true,
 		})
@@ -866,8 +899,14 @@ func (s *Server) connectSaved(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "SESSION_NOT_FOUND", "会话不存在", err.Error())
 		return
 	}
+	if req.FRP != nil && req.Fingerprint != "" {
+		confirmation.Fingerprint = ""
+	}
 	if confirmation.Fingerprint != "" {
 		req.Fingerprint = confirmation.Fingerprint
+	}
+	if req.FRP != nil && confirmation.Fingerprint == "" {
+		s.activity.Add("info", "FRP", "正在建立隧道 · "+req.Name, req.Node.Name+" · "+req.FRP.Mode)
 	}
 	provider, err := s.connectProvider(req)
 	if err != nil {
@@ -884,9 +923,23 @@ func (s *Server) connectSaved(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if confirmation.Fingerprint != "" {
-		_ = s.sessionStore.TrustFingerprint(id, confirmation.Fingerprint)
+		if err := s.sessionStore.TrustFingerprint(id, confirmation.Fingerprint); err != nil {
+			s.manager.Remove(id)
+			writeError(w, 500, "TRUST_FAILED", "无法保存服务器主机指纹", err.Error())
+			return
+		}
 	}
-	s.activity.Add("info", req.Protocol, "连接成功 "+req.Name, fmt.Sprintf("%s:%d", req.Host, req.Port))
+	if route := provider.Route; route != nil {
+		if route.Mode == "auto" && route.Path == "stcp" {
+			s.activity.Add("warning", "FRP", "P2P 未建立，已改用 STCP 中转", req.Name)
+		}
+		s.activity.Add("info", "FRP", route.Label()+"已就绪", route.Node+" · "+route.Proxy)
+	}
+	endpoint := fmt.Sprintf("%s:%d", req.Host, req.Port)
+	if provider.Route != nil {
+		endpoint = provider.Route.Node + " · " + provider.Route.Proxy
+	}
+	s.activity.Add("info", req.Protocol, "连接成功 "+req.Name, endpoint)
 	writeJSON(w, http.StatusCreated, provider)
 }
 
@@ -1737,6 +1790,7 @@ func (s *Server) resumeTransfer(id string) error {
 }
 
 func (s *Server) ensureTransferProvider(id, role string) error {
+	defer s.lockSession(id)()
 	if _, ok := s.manager.Get(id); ok {
 		return nil
 	}
@@ -1747,13 +1801,18 @@ func (s *Server) ensureTransferProvider(id, role string) error {
 		}
 		return fmt.Errorf("%s会话不存在，无法恢复连接: %w", role, err)
 	}
-	if s.connectProvider == nil {
-		s.connectProvider = s.manager.Connect
+	connect := s.connectProvider
+	if connect == nil {
+		connect = s.manager.Connect
 	}
-	if _, err := s.connectProvider(request); err != nil {
+	provider, err := connect(request)
+	if err != nil {
 		s.activity.Add("error", request.Protocol, "续传前连接失败 "+request.Name,
 			fmt.Sprintf("%s端 · %s:%d · %v", role, request.Host, request.Port, err))
 		return fmt.Errorf("%s会话“%s”连接失败: %w", role, request.Name, err)
+	}
+	if route := provider.Route; route != nil {
+		s.activity.Add("info", "FRP", "续传前 · "+route.Label()+"已就绪", route.Node+" · "+route.Proxy)
 	}
 	s.activity.Add("info", request.Protocol, "续传前已连接 "+request.Name,
 		fmt.Sprintf("%s端 · %s:%d", role, request.Host, request.Port))

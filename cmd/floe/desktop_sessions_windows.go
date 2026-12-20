@@ -14,6 +14,7 @@ import (
 
 	"floe/internal/app"
 	"floe/internal/core"
+	"floe/internal/tunnel"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -22,27 +23,28 @@ import (
 )
 
 type desktopSessionForm struct {
-	open, editing, busy bool
-	request             core.ConnectRequest
-	port, interval      string
-	maxFailures         string
-	auth, protocol      string
-	autoPassword        bool
-	hasPassword         bool
-	privateKeyFile      string
-	groupOpen           bool
-	groupIndex          int
-	err                 string
+	frp                           tunnel.Config
+	nodeLabel, wait, bind, result string
+	advanced                      bool
+	open, editing, busy           bool
+	request                       core.ConnectRequest
+	port, interval                string
+	maxFailures                   string
+	auth, protocol                string
+	autoPassword                  bool
+	hasPassword                   bool
+	privateKeyFile                string
+	groupOpen                     bool
+	groupIndex                    int
+	err                           string
 }
 
 func (w *desktopWorkspace) editSession(id string) {
 	form := &w.session
 	*form = desktopSessionForm{
+		frp: tunnel.Config{Shared: true, Protocol: "quic"}, wait: "3000",
 		open: true, editing: true, port: "22", interval: "60", maxFailures: "3", autoPassword: true,
 		auth: "密码", protocol: "SFTP", request: core.ConnectRequest{Group: "我的会话"},
-	}
-	if id == "" {
-		return
 	}
 	form.busy = true
 	go func() {
@@ -50,11 +52,27 @@ func (w *desktopWorkspace) editSession(id string) {
 			core.ConnectRequest
 			HasPassword bool `json:"has_password"`
 		}
-		err := w.client.request(w.ctx, http.MethodGet, "/api/v1/sessions/"+url.PathEscape(id), nil, &details)
+		var nodes []tunnel.NodeInfo
+		err := w.client.request(w.ctx, http.MethodGet, nodeEndpoint, nil, &nodes)
+		if err == nil && id != "" {
+			err = w.client.request(w.ctx, http.MethodGet, "/api/v1/sessions/"+url.PathEscape(id), nil, &details)
+		}
 		w.window.Update(func() {
 			form.busy = false
 			if err != nil {
 				form.err = err.Error()
+				return
+			}
+			w.nodes.list = nodes
+			if cfg := details.FRP; cfg != nil {
+				form.frp = *cfg
+				form.wait = strconv.Itoa(cfg.TimeoutMS)
+				if cfg.Port > 0 {
+					form.bind = strconv.Itoa(cfg.Port)
+				}
+			}
+			w.selectSessionNode(form.frp.NodeID)
+			if id == "" {
 				return
 			}
 			form.request, form.hasPassword = details.ConnectRequest, details.HasPassword
@@ -82,6 +100,7 @@ func (w *desktopWorkspace) sessionDialog(c *ui.Context) {
 	form := &w.session
 	if !form.open {
 		form.editing = false
+		form.request.Password, form.frp.XKey, form.frp.SKey = "", "", ""
 		return
 	}
 	title := "添加会话"
@@ -91,33 +110,28 @@ func (w *desktopWorkspace) sessionDialog(c *ui.Context) {
 	if form.groupOpen && c.Shortcut(0, ui.KeyEscape) {
 		form.groupOpen = false
 	}
-	desktopDialog(c, &form.open, title, 520, form.busy, func() {
+	desktopDialog(c, &form.open, title, 644, form.busy, func() {
 		sftp := form.protocol == "SFTP"
 		ui.Column(c).FillWidth().AlignItems(ui.Stretch).Gap(10).Disabled(form.busy).Children(func() {
-			ui.Row(c).Gap(10).Children(func() {
-				ui.Column(c).Width(0).Grow(1).Children(func() {
+			ui.Row(c).Gap(12).Children(func() {
+				ui.Column(c).Width(0).Grow(1).Children(func() { desktopField(c, "名称", &form.request.Name).Placeholder("生产服务器") })
+				ui.Column(c).Width(0).Grow(1).Children(func() { desktopFieldLabel(c, "分组"); w.sessionGroupField(c, form) })
+				ui.Column(c).Width(145).Children(func() {
 					desktopFieldLabel(c, "协议")
 					if ui.Select(c, &form.protocol, []string{"SFTP", "FTP"}).FillWidth().Height(29).Background(c.Theme().Background).Label("协议").Changed() {
 						form.port = "22"
 						if form.protocol == "FTP" {
-							form.port, form.auth = "21", "密码"
+							form.port, form.auth, form.frp.Mode = "21", "密码", ""
 						}
 					}
 				})
-				ui.Column(c).Width(145).Children(func() {
-					desktopField(c, "端口", &form.port)
-				})
 			})
-			ui.Column(c).FillWidth().Children(func() {
-				desktopField(c, "名称", &form.request.Name).Placeholder("生产服务器")
-			})
-			ui.Column(c).FillWidth().Children(func() {
-				desktopFieldLabel(c, "分组")
-				w.sessionGroupField(c, form)
-			})
-			ui.Column(c).FillWidth().Children(func() {
-				desktopField(c, "主机", &form.request.Host).Placeholder("192.168.1.20")
-			})
+			w.sessionTransport(c, form)
+			if sftp {
+				transportHeading(c, "SSH 登录")
+			} else {
+				transportHeading(c, "FTP 登录")
+			}
 			ui.Row(c).Gap(10).Children(func() {
 				ui.Column(c).Width(0).Grow(1).Children(func() {
 					placeholder := "root"
@@ -126,7 +140,7 @@ func (w *desktopWorkspace) sessionDialog(c *ui.Context) {
 					}
 					desktopField(c, "用户名", &form.request.User).Placeholder(placeholder)
 				})
-				ui.Column(c).Width(145).Children(func() {
+				ui.Column(c).Width(0).Grow(1).Children(func() {
 					if sftp {
 						desktopFieldLabel(c, "登录方式")
 						ui.Select(c, &form.auth, []string{"密码", "SSH 密钥"}).FillWidth().Height(29).Background(c.Theme().Background).Label("登录方式")
@@ -161,23 +175,17 @@ func (w *desktopWorkspace) sessionDialog(c *ui.Context) {
 					if form.request.PrivateKey != "" {
 						hint = "已保存密钥；重新选择文件可替换"
 					}
+					if form.privateKeyFile != "" {
+						hint = "已选择：" + filepath.Base(form.privateKeyFile)
+					}
 					ui.Text(c, hint).Margin(4, 0, 0).FontSize(11).TextColor(c.Theme().TextMuted)
 				})
 			}
-			ui.Row(c).Height(29).Width(335).Padding(0, 7).Gap(5).AlignItems(ui.Center).
-				Border(1, c.Theme().Border).Children(func() {
-				if ui.Button(c, "选择文件").Height(23).Padding(0, 6).Radius(2).Clicked() {
-					w.choosePrivateKey()
-				}
-				label := "未选择文件"
-				if form.privateKeyFile != "" {
-					label = filepath.Base(form.privateKeyFile)
-				}
-				ui.Text(c, label).SingleLine().Grow(1)
-			})
-
 			if sftp {
-				ui.Checkbox(c, &form.request.SSHKeepAlive, "启用 SSH 心跳保活").FontSize(12)
+				ui.Row(c).Gap(20).Children(func() {
+					ui.Checkbox(c, &form.request.SSHKeepAlive, "启用 SSH 心跳保活").FontSize(12)
+					ui.Checkbox(c, &form.autoPassword, "Windows Terminal 自动输入已保存密码").FontSize(12)
+				})
 				if form.request.SSHKeepAlive {
 					ui.Row(c).Gap(10).Padding(9, 10).Border(1, c.Theme().Border).
 						Background(c.Theme().Surface).Children(func() {
@@ -185,21 +193,27 @@ func (w *desktopWorkspace) sessionDialog(c *ui.Context) {
 						ui.Column(c).Width(0).Grow(1).Children(func() { desktopField(c, "允许失败次数", &form.maxFailures) })
 					})
 				}
-				ui.Checkbox(c, &form.autoPassword, "Windows Terminal 自动输入已保存密码").FontSize(12)
+			}
+			if form.result != "" {
+				ui.Text(c, form.result).TextColor(c.Theme().Accent)
 			}
 			if form.err != "" {
 				ui.Text(c, form.err).TextColor(c.Theme().Danger)
 			}
 		})
 	}, func() {
+		if desktopDialogButton(c, "测试连接", false, form.busy).Clicked() {
+			w.submitSession(false, true)
+		}
+		ui.Column(c).Grow(1)
 		if desktopDialogButton(c, "取消", false, form.busy).Clicked() {
 			form.open = false
 		}
 		if desktopDialogButton(c, "保存", false, form.busy).Clicked() {
-			w.saveSession(false)
+			w.submitSession(false, false)
 		}
 		if desktopDialogButton(c, "保存并连接", true, form.busy).Clicked() {
-			w.saveSession(true)
+			w.submitSession(true, false)
 		}
 	})
 }
@@ -308,9 +322,10 @@ func readDesktopPrivateKey(filename string) ([]byte, error) {
 	return data, err
 }
 
-func (w *desktopWorkspace) saveSession(connect bool) {
+func (w *desktopWorkspace) submitSession(connect, test bool) {
 	form := &w.session
-	if strings.TrimSpace(form.request.Host) == "" {
+	form.result = ""
+	if form.frp.Mode == "" && strings.TrimSpace(form.request.Host) == "" {
 		form.err = "主机不能为空"
 		return
 	}
@@ -319,6 +334,25 @@ func (w *desktopWorkspace) saveSession(connect bool) {
 		return
 	}
 	request := form.request
+	request.FRP = nil
+	if form.frp.Mode != "" {
+		cfg := form.frp
+		var err error
+		cfg.TimeoutMS, err = strconv.Atoi(form.wait)
+		if err != nil || cfg.TimeoutMS < 1 || cfg.TimeoutMS > 20000 {
+			form.err = "P2P 等待时间应为 1–20000 毫秒"
+			return
+		}
+		cfg.Port = 0
+		if form.bind != "" {
+			cfg.Port, err = strconv.Atoi(form.bind)
+			if err != nil || cfg.Port < 1 || cfg.Port > 65535 {
+				form.err = "本地监听端口应为 1–65535"
+				return
+			}
+		}
+		request.FRP = &cfg
+	}
 	request.Protocol = strings.ToLower(form.protocol)
 	request.Port, _ = strconv.Atoi(form.port)
 	if strings.TrimSpace(form.port) == "" {
@@ -327,7 +361,7 @@ func (w *desktopWorkspace) saveSession(connect bool) {
 			request.Port = 21
 		}
 	}
-	if request.Port < 1 || request.Port > 65535 {
+	if request.FRP == nil && (request.Port < 1 || request.Port > 65535) {
 		form.err = "端口必须在 1–65535 之间。"
 		return
 	}
@@ -343,6 +377,9 @@ func (w *desktopWorkspace) saveSession(connect bool) {
 	autoPassword := request.Protocol == "sftp" && form.autoPassword
 	request.TerminalAutoPassword = &autoPassword
 	form.busy, form.err = true, ""
+	if test {
+		form.result = "正在测试连接…"
+	}
 	privateKeyFile := form.privateKeyFile
 	go func() {
 		var provider core.ProviderInfo
@@ -350,20 +387,33 @@ func (w *desktopWorkspace) saveSession(connect bool) {
 		if request.AuthMethod == "key" && privateKeyFile != "" {
 			var data []byte
 			data, err = readDesktopPrivateKey(privateKeyFile)
-			if err == nil {
+			if err == nil && test {
+				request.TestKey = data
+				defer clear(data)
+			} else if err == nil {
 				var imported struct{ Path string }
 				err = w.client.request(w.ctx, http.MethodPost, "/api/v1/sessions/private-key", data, &imported)
 				clear(data)
 				request.PrivateKey = imported.Path
 			}
 		}
-		if err == nil {
+		if err == nil && test {
+			err = w.testSession(request, &provider)
+		} else if err == nil {
 			err = w.client.request(w.ctx, http.MethodPost, "/api/v1/sessions", request, &provider)
 		}
 		w.window.Update(func() {
 			form.busy = false
+			form.result = ""
 			if err != nil {
 				form.err = err.Error()
+				return
+			}
+			if test {
+				form.result = "直接连接成功"
+				if provider.Route != nil {
+					form.result = provider.Route.Label() + "成功，SFTP 登录正常"
+				}
 				return
 			}
 			form.open = false

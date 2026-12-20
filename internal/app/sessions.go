@@ -15,45 +15,50 @@ import (
 	"sync"
 
 	"floe/internal/core"
+	"floe/internal/tunnel"
 )
 
 type savedSession struct {
-	ID                   string `json:"id"`
-	Name                 string `json:"name"`
-	Protocol             string `json:"protocol"`
-	Host                 string `json:"host"`
-	Port                 int    `json:"port"`
-	User                 string `json:"user"`
-	AuthMethod           string `json:"auth_method,omitempty"`
-	Secret               string `json:"secret,omitempty"`
-	PrivateKey           string `json:"private_key,omitempty"`
-	Fingerprint          string `json:"fingerprint,omitempty"`
-	Group                string `json:"group"`
-	SSHKeepAlive         bool   `json:"ssh_keep_alive,omitempty"`
-	ServerAliveInterval  int    `json:"server_alive_interval,omitempty"`
-	ServerAliveCountMax  int    `json:"server_alive_count_max,omitempty"`
-	TerminalAutoPassword *bool  `json:"terminal_auto_password,omitempty"`
+	FRP                  *tunnel.Config `json:"frp,omitempty"`
+	ID                   string         `json:"id"`
+	Name                 string         `json:"name"`
+	Protocol             string         `json:"protocol"`
+	Host                 string         `json:"host"`
+	Port                 int            `json:"port"`
+	User                 string         `json:"user"`
+	AuthMethod           string         `json:"auth_method,omitempty"`
+	Secret               string         `json:"secret,omitempty"`
+	PrivateKey           string         `json:"private_key,omitempty"`
+	Fingerprint          string         `json:"fingerprint,omitempty"`
+	Group                string         `json:"group"`
+	SSHKeepAlive         bool           `json:"ssh_keep_alive,omitempty"`
+	ServerAliveInterval  int            `json:"server_alive_interval,omitempty"`
+	ServerAliveCountMax  int            `json:"server_alive_count_max,omitempty"`
+	TerminalAutoPassword *bool          `json:"terminal_auto_password,omitempty"`
 }
 
 type sessionDetails struct {
-	ID                   string `json:"id"`
-	Name                 string `json:"name"`
-	Protocol             string `json:"protocol"`
-	Host                 string `json:"host"`
-	Port                 int    `json:"port"`
-	User                 string `json:"user"`
-	AuthMethod           string `json:"auth_method"`
-	HasPassword          bool   `json:"has_password"`
-	PrivateKey           string `json:"private_key,omitempty"`
-	Fingerprint          string `json:"fingerprint,omitempty"`
-	Group                string `json:"group"`
-	SSHKeepAlive         bool   `json:"ssh_keep_alive"`
-	ServerAliveInterval  int    `json:"server_alive_interval"`
-	ServerAliveCountMax  int    `json:"server_alive_count_max"`
-	TerminalAutoPassword bool   `json:"terminal_auto_password"`
+	FRP                  *tunnel.Config `json:"frp,omitempty"`
+	ID                   string         `json:"id"`
+	Name                 string         `json:"name"`
+	Protocol             string         `json:"protocol"`
+	Host                 string         `json:"host"`
+	Port                 int            `json:"port"`
+	User                 string         `json:"user"`
+	AuthMethod           string         `json:"auth_method"`
+	HasPassword          bool           `json:"has_password"`
+	PrivateKey           string         `json:"private_key,omitempty"`
+	Fingerprint          string         `json:"fingerprint,omitempty"`
+	Group                string         `json:"group"`
+	SSHKeepAlive         bool           `json:"ssh_keep_alive"`
+	ServerAliveInterval  int            `json:"server_alive_interval"`
+	ServerAliveCountMax  int            `json:"server_alive_count_max"`
+	TerminalAutoPassword bool           `json:"terminal_auto_password"`
 }
 
 type sessionStore struct {
+	nodes   map[string]tunnel.Node
+	preview bool
 	mu      sync.RWMutex
 	path    string
 	keyPath string
@@ -65,6 +70,9 @@ func newSessionStore(dataDir string) (*sessionStore, error) {
 	store := &sessionStore{
 		path: filepath.Join(dataDir, "sessions.json"), keyPath: filepath.Join(dataDir, "session.key"),
 		items: make(map[string]savedSession),
+	}
+	if err := store.loadNodes(); err != nil {
+		return nil, err
 	}
 	key, err := os.ReadFile(store.keyPath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -110,10 +118,16 @@ func (s *sessionStore) Save(request core.ConnectRequest) (core.ProviderInfo, err
 	if request.Protocol != "sftp" && request.Protocol != "ftp" {
 		return core.ProviderInfo{}, errors.New("协议必须是 SFTP 或 FTP")
 	}
+	if request.FRP != nil {
+		if request.Protocol != "sftp" {
+			return core.ProviderInfo{}, errors.New("FTP 仅支持直接连接")
+		}
+		request.Host, request.Port = request.FRP.Target(), 22
+	}
 	request.Host = strings.TrimSpace(request.Host)
 	request.User = strings.TrimSpace(request.User)
 	request.PrivateKey = strings.TrimSpace(request.PrivateKey)
-	if request.Host == "" {
+	if request.Host == "" && request.FRP == nil {
 		return core.ProviderInfo{}, errors.New("主机不能为空")
 	}
 	if request.Protocol == "sftp" && request.User == "" {
@@ -189,6 +203,18 @@ func (s *sessionStore) Save(request core.ConnectRequest) (core.ProviderInfo, err
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	existing := s.items[request.ID]
+	if request.FRP != nil {
+		cfg, err := s.encodeFRP(*request.FRP, existing.FRP)
+		if err != nil {
+			return core.ProviderInfo{}, err
+		}
+		request.FRP = cfg
+	}
+	if !sameTarget(request.FRP, existing.FRP) {
+		request.Fingerprint = ""
+	} else if existing.FRP != nil {
+		request.Fingerprint = existing.Fingerprint
+	}
 	if existing.ID != "" && (existing.Protocol != request.Protocol || existing.Host != request.Host || existing.Port != request.Port) {
 		request.Fingerprint = ""
 	}
@@ -207,7 +233,8 @@ func (s *sessionStore) Save(request core.ConnectRequest) (core.ProviderInfo, err
 		}
 	}
 	item := savedSession{
-		ID: request.ID, Name: strings.TrimSpace(request.Name), Protocol: request.Protocol,
+		FRP: request.FRP,
+		ID:  request.ID, Name: strings.TrimSpace(request.Name), Protocol: request.Protocol,
 		Host: request.Host, Port: request.Port, User: request.User, AuthMethod: request.AuthMethod, Secret: secret,
 		PrivateKey: request.PrivateKey, Fingerprint: request.Fingerprint,
 		Group: strings.TrimSpace(request.Group), SSHKeepAlive: request.SSHKeepAlive,
@@ -216,6 +243,11 @@ func (s *sessionStore) Save(request core.ConnectRequest) (core.ProviderInfo, err
 	}
 	s.items[item.ID] = item
 	if err := s.persistLocked(); err != nil {
+		if existing.ID == "" {
+			delete(s.items, item.ID)
+		} else {
+			s.items[item.ID] = existing
+		}
 		return core.ProviderInfo{}, err
 	}
 	return item.providerInfo(false), nil
@@ -298,7 +330,8 @@ func (s *sessionStore) Details(id string) (sessionDetails, error) {
 		return sessionDetails{}, errors.New("会话不存在")
 	}
 	return sessionDetails{
-		ID: item.ID, Name: item.Name, Protocol: item.Protocol, Host: item.Host, Port: item.Port,
+		FRP: safeFRP(item.FRP),
+		ID:  item.ID, Name: item.Name, Protocol: item.Protocol, Host: item.Host, Port: item.Port,
 		User: item.User, AuthMethod: item.AuthMethod, HasPassword: item.Secret != "", PrivateKey: item.PrivateKey,
 		Fingerprint: item.Fingerprint, Group: item.Group, SSHKeepAlive: item.SSHKeepAlive,
 		ServerAliveInterval: item.ServerAliveInterval, ServerAliveCountMax: item.ServerAliveCountMax,
@@ -309,17 +342,22 @@ func (s *sessionStore) Details(id string) (sessionDetails, error) {
 func (s *sessionStore) Delete(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.items[id]; !ok {
+	old, ok := s.items[id]
+	if !ok {
 		return errors.New("会话不存在")
 	}
 	delete(s.items, id)
-	return s.persistLocked()
+	if err := s.persistLocked(); err != nil {
+		s.items[id] = old
+		return err
+	}
+	return nil
 }
 
 func (s *sessionStore) Request(id string) (core.ConnectRequest, error) {
 	s.mu.RLock()
+	defer s.mu.RUnlock()
 	item, ok := s.items[id]
-	s.mu.RUnlock()
 	if !ok {
 		return core.ConnectRequest{}, errors.New("会话不存在")
 	}
@@ -327,7 +365,11 @@ func (s *sessionStore) Request(id string) (core.ConnectRequest, error) {
 	if err != nil {
 		return core.ConnectRequest{}, err
 	}
-	return core.ConnectRequest{
+	cfg, node, err := s.decodeFRP(item.FRP)
+	if err != nil {
+		return core.ConnectRequest{}, err
+	}
+	return core.ConnectRequest{FRP: cfg, Node: node,
 		ID: item.ID, Name: item.Name, Protocol: item.Protocol, Host: item.Host, Port: item.Port,
 		User: item.User, AuthMethod: item.AuthMethod, Password: password, PrivateKey: item.PrivateKey,
 		Fingerprint: item.Fingerprint, Group: item.Group, SSHKeepAlive: item.SSHKeepAlive,
@@ -388,26 +430,38 @@ func (s *sessionStore) TrustFingerprint(id, fingerprint string) error {
 	if !ok {
 		return errors.New("会话不存在")
 	}
+	old := item
 	item.Fingerprint = fingerprint
 	s.items[id] = item
-	return s.persistLocked()
+	if err := s.persistLocked(); err != nil {
+		s.items[id] = old
+		return err
+	}
+	return nil
 }
 
 func (s *sessionStore) persistLocked() error {
+	if s.preview {
+		return nil
+	}
 	items := make([]savedSession, 0, len(s.items))
 	for _, item := range s.items {
 		items = append(items, item)
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
+	return persistJSON(s.path, items)
+}
+
+func persistJSON(path string, items any) error {
 	data, err := json.MarshalIndent(items, "", "  ")
 	if err != nil {
 		return err
 	}
-	temporary := s.path + ".tmp"
+	temporary := path + ".tmp"
 	if err := os.WriteFile(temporary, data, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(temporary, s.path)
+	return os.Rename(temporary, path)
 }
 
 func (s *sessionStore) encrypt(value string) (string, error) {
@@ -455,9 +509,16 @@ func (s *sessionStore) decrypt(value string) (string, error) {
 }
 
 func (s savedSession) providerInfo(connected bool) core.ProviderInfo {
-	return core.ProviderInfo{
+	info := core.ProviderInfo{
 		ID: s.ID, Name: s.Name, Kind: s.Protocol, Group: s.Group,
 		Location: fmt.Sprintf("%s:%d", s.Host, s.Port), Host: s.Host, Port: s.Port,
 		User: s.User, AuthMethod: s.AuthMethod, Connected: connected,
 	}
+	if s.FRP != nil {
+		info.FRPMode = s.FRP.Mode
+		info.Location = s.FRP.Target()
+		info.Host = ""
+		info.Port = 0
+	}
+	return info
 }

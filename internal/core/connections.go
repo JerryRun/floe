@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -11,6 +12,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"floe/internal/tunnel"
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
@@ -57,22 +60,25 @@ func (e *HostKeyChangedError) Error() string {
 }
 
 type ConnectRequest struct {
-	ID                   string `json:"id"`
-	Protocol             string `json:"protocol"`
-	Name                 string `json:"name"`
-	Host                 string `json:"host"`
-	Port                 int    `json:"port"`
-	User                 string `json:"user"`
-	AuthMethod           string `json:"auth_method"`
-	Password             string `json:"password"`
-	ClearPassword        bool   `json:"clear_password"`
-	PrivateKey           string `json:"private_key"`
-	Fingerprint          string `json:"fingerprint"`
-	Group                string `json:"group"`
-	SSHKeepAlive         bool   `json:"ssh_keep_alive"`
-	ServerAliveInterval  int    `json:"server_alive_interval"`
-	ServerAliveCountMax  int    `json:"server_alive_count_max"`
-	TerminalAutoPassword *bool  `json:"terminal_auto_password,omitempty"`
+	TestKey              []byte         `json:"-"`
+	FRP                  *tunnel.Config `json:"frp,omitempty"`
+	Node                 tunnel.Node    `json:"-"`
+	ID                   string         `json:"id"`
+	Protocol             string         `json:"protocol"`
+	Name                 string         `json:"name"`
+	Host                 string         `json:"host"`
+	Port                 int            `json:"port"`
+	User                 string         `json:"user"`
+	AuthMethod           string         `json:"auth_method"`
+	Password             string         `json:"password"`
+	ClearPassword        bool           `json:"clear_password"`
+	PrivateKey           string         `json:"private_key"`
+	Fingerprint          string         `json:"fingerprint"`
+	Group                string         `json:"group"`
+	SSHKeepAlive         bool           `json:"ssh_keep_alive"`
+	ServerAliveInterval  int            `json:"server_alive_interval"`
+	ServerAliveCountMax  int            `json:"server_alive_count_max"`
+	TerminalAutoPassword *bool          `json:"terminal_auto_password,omitempty"`
 }
 
 const (
@@ -81,19 +87,23 @@ const (
 )
 
 type Manager struct {
+	tunnels   *tunnel.Manager
+	lastUse   map[string]time.Time
 	mu        sync.RWMutex
 	providers map[string]FileSystem
 	targets   map[string]ConnectionTarget
 }
 
 type ConnectionTarget struct {
-	Host string
-	Port int
-	User string
+	Route   *tunnel.Route
+	HostKey string
+	Host    string
+	Port    int
+	User    string
 }
 
 func NewManager() *Manager {
-	return &Manager{providers: make(map[string]FileSystem), targets: make(map[string]ConnectionTarget)}
+	return &Manager{lastUse: make(map[string]time.Time), tunnels: &tunnel.Manager{}, providers: make(map[string]FileSystem), targets: make(map[string]ConnectionTarget)}
 }
 
 func (m *Manager) Add(fs FileSystem) {
@@ -102,14 +112,45 @@ func (m *Manager) Add(fs FileSystem) {
 	if old := m.providers[fs.ID()]; old != nil {
 		_ = old.Close()
 	}
+	delete(m.lastUse, fs.ID())
+	delete(m.targets, fs.ID())
 	m.providers[fs.ID()] = fs
 }
 
 func (m *Manager) Get(id string) (FileSystem, bool) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, tracked := m.lastUse[id]; tracked {
+		m.lastUse[id] = time.Now()
+	}
 	fs, ok := m.providers[id]
 	return fs, ok
+}
+
+// ReapTunnels releases the cached SSH provider only when neither UI, a file
+// operation nor a transfer is using it. Terminal streams own separate leases.
+func (m *Manager) ReapTunnels(cutoff time.Time, protected map[string]bool) []string {
+	var stale []FileSystem
+	m.mu.Lock()
+	for id, last := range m.lastUse {
+		if protected[id] {
+			m.lastUse[id] = time.Now()
+			continue
+		}
+		if last.Before(cutoff) {
+			stale = append(stale, m.providers[id])
+			delete(m.lastUse, id)
+			delete(m.targets, id)
+			delete(m.providers, id)
+		}
+	}
+	m.mu.Unlock()
+	var removed []string
+	for _, fs := range stale {
+		_ = fs.Close()
+		removed = append(removed, fs.Name())
+	}
+	return removed
 }
 
 func (m *Manager) Remove(id string) bool {
@@ -117,6 +158,7 @@ func (m *Manager) Remove(id string) bool {
 	provider, ok := m.providers[id]
 	if ok {
 		delete(m.providers, id)
+		delete(m.lastUse, id)
 		delete(m.targets, id)
 	}
 	m.mu.Unlock()
@@ -131,14 +173,28 @@ func (m *Manager) List() []ProviderInfo {
 	defer m.mu.RUnlock()
 	result := make([]ProviderInfo, 0, len(m.providers))
 	for _, fs := range m.providers {
-		result = append(result, ProviderInfo{ID: fs.ID(), Name: fs.Name(), Kind: fs.Kind(), Group: fs.Group(), Location: fs.Location(), Connected: true})
+		result = append(result, ProviderInfo{ID: fs.ID(), Name: fs.Name(), Kind: fs.Kind(), Group: fs.Group(), Location: fs.Location(), Connected: true, Route: m.targets[fs.ID()].Route})
 	}
 	return result
+}
+
+// TestConnection shares live visitors but never installs a provider over an active session.
+func (m *Manager) TestConnection(req ConnectRequest) (ProviderInfo, error) {
+	trial := NewManager()
+	trial.tunnels = m.tunnels
+	info, err := trial.Connect(req)
+	if err == nil {
+		trial.Remove(info.ID)
+	}
+	return info, err
 }
 
 func (m *Manager) Connect(req ConnectRequest) (ProviderInfo, error) {
 	switch req.Protocol {
 	case "ftp":
+		if req.FRP != nil {
+			return ProviderInfo{}, errors.New("FTP 仅支持直接连接")
+		}
 		return m.connectFTP(req)
 	case "", "sftp":
 		return m.connectSFTP(req)
@@ -192,12 +248,17 @@ func (m *Manager) connectSFTP(req ConnectRequest) (ProviderInfo, error) {
 		auth = append(auth, ssh.Password(req.Password))
 	}
 	if authMethod == "key" {
-		if req.PrivateKey == "" {
-			return ProviderInfo{}, errors.New("private key file is required")
-		}
-		key, err := os.ReadFile(req.PrivateKey)
-		if err != nil {
-			return ProviderInfo{}, fmt.Errorf("read private key: %w", err)
+		key := req.TestKey
+		if len(key) == 0 {
+			if req.PrivateKey == "" {
+				return ProviderInfo{}, errors.New("private key file is required")
+			}
+			var err error
+			key, err = os.ReadFile(req.PrivateKey)
+			if err != nil {
+				return ProviderInfo{}, fmt.Errorf("read private key: %w", err)
+			}
+			defer clear(key)
 		}
 		signer, err := parsePrivateKey(key, req.Password)
 		if err != nil {
@@ -212,11 +273,18 @@ func (m *Manager) connectSFTP(req ConnectRequest) (ProviderInfo, error) {
 		return ProviderInfo{}, errors.New("password is required")
 	}
 
-	var seenFingerprint string
+	var seenFingerprint, hostKey string
 	config := &ssh.ClientConfig{
 		User: req.User, Auth: auth, Timeout: 12 * time.Second,
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
-			seenFingerprint = ssh.FingerprintSHA256(key)
+			fingerprint := ssh.FingerprintSHA256(key)
+			if seenFingerprint == "" {
+				seenFingerprint = fingerprint
+				hostKey = string(ssh.MarshalAuthorizedKey(key))
+			}
+			if fingerprint != seenFingerprint {
+				return &HostKeyChangedError{Expected: seenFingerprint, Received: fingerprint}
+			}
 			if req.Fingerprint == "" {
 				return &UnknownHostKeyError{Fingerprint: seenFingerprint}
 			}
@@ -227,10 +295,19 @@ func (m *Manager) connectSFTP(req ConnectRequest) (ProviderInfo, error) {
 		},
 	}
 	address := net.JoinHostPort(req.Host, fmt.Sprintf("%d", req.Port))
-	netConn, err := net.DialTimeout("tcp", address, config.Timeout)
+	target := ConnectionTarget{Host: req.Host, Port: req.Port, User: req.User}
+	var netConn net.Conn
+	var err error
+	if req.FRP != nil {
+		netConn, target.Route, target.Port, err = m.tunnels.Dial(context.Background(), req.Node, *req.FRP)
+		target.Host = "127.0.0.1"
+	} else {
+		netConn, err = net.DialTimeout("tcp", address, config.Timeout)
+	}
 	if err != nil {
 		return ProviderInfo{}, err
 	}
+	_ = netConn.SetDeadline(time.Now().Add(config.Timeout))
 	conn, chans, reqs, err := ssh.NewClientConn(netConn, address, config)
 	if err != nil {
 		_ = netConn.Close()
@@ -249,20 +326,37 @@ func (m *Manager) connectSFTP(req ConnectRequest) (ProviderInfo, error) {
 		return ProviderInfo{}, err
 	}
 	home, err := sftpClient.Getwd()
+	if err != nil && IsConnectionError(err) {
+		_ = sshClient.Close()
+		return ProviderInfo{}, err
+	}
 	if err != nil || home == "" {
 		home = "/"
 	}
 	home = cleanRemote(home)
+	_ = netConn.SetDeadline(time.Time{})
+	if target.Route != nil {
+		target.HostKey = hostKey
+	}
 	provider := NewSFTPFS(req.ID, req.Name, req.Group, home, sshClient, sftpClient, SSHKeepAliveConfig{
 		Enabled:  req.SSHKeepAlive,
 		Interval: time.Duration(req.ServerAliveInterval) * time.Second,
 		CountMax: req.ServerAliveCountMax,
 	})
-	m.Add(provider)
 	m.mu.Lock()
-	m.targets[req.ID] = ConnectionTarget{Host: req.Host, Port: req.Port, User: req.User}
+	old := m.providers[req.ID]
+	m.providers[req.ID] = provider
+	m.targets[req.ID] = target
+	if target.Route != nil {
+		m.lastUse[req.ID] = time.Now()
+	} else {
+		delete(m.lastUse, req.ID)
+	}
 	m.mu.Unlock()
-	return ProviderInfo{ID: req.ID, Name: req.Name, Kind: "sftp", Group: req.Group, Location: home, Connected: true}, nil
+	if old != nil {
+		_ = old.Close()
+	}
+	return ProviderInfo{ID: req.ID, Name: req.Name, Kind: "sftp", Group: req.Group, Location: home, Connected: true, Route: target.Route}, nil
 }
 
 func parsePrivateKey(key []byte, passphrase string) (ssh.Signer, error) {
@@ -318,6 +412,7 @@ func (m *Manager) Target(id string) (ConnectionTarget, bool) {
 }
 
 func (m *Manager) Close() error {
+	defer m.tunnels.Close()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var errs []error

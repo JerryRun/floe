@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 	"time"
+
+	"floe/internal/tunnel"
 )
 
 type Entry struct {
@@ -109,14 +111,16 @@ type FileSystem interface {
 }
 
 type ProviderInfo struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Kind       string `json:"kind"`
-	Group      string `json:"group"`
-	Location   string `json:"location,omitempty"`
-	Host       string `json:"host,omitempty"`
-	Port       int    `json:"port,omitempty"`
-	User       string `json:"user,omitempty"`
-	AuthMethod string `json:"auth_method,omitempty"`
-	Connected  bool   `json:"connected"`
+	Route      *tunnel.Route `json:"route,omitempty"`
+	FRPMode    string        `json:"frp_mode,omitempty"`
+	ID         string        `json:"id"`
+	Name       string        `json:"name"`
+	Kind       string        `json:"kind"`
+	Group      string        `json:"group"`
+	Location   string        `json:"location,omitempty"`
+	Host       string        `json:"host,omitempty"`
+	Port       int           `json:"port,omitempty"`
+	User       string        `json:"user,omitempty"`
+	AuthMethod string        `json:"auth_method,omitempty"`
+	Connected  bool          `json:"connected"`
 }

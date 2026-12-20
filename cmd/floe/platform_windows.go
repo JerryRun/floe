@@ -145,6 +145,10 @@ type nativeTray struct {
 }
 
 func acquireSingleInstance() (func(), bool, error) {
+	return acquireOrActivate(trySingleInstance, findWindowByClass, findWindowByTitle, 5*time.Second)
+}
+
+func trySingleInstance() (func(), bool, error) {
 	name, err := windows.UTF16PtrFromString(`Local\Floe-Core-9B8D42D1-58E5-4C09-ACD2-D973C220E78C`)
 	if err != nil {
 		return nil, false, err
@@ -162,28 +166,30 @@ func acquireSingleInstance() (func(), bool, error) {
 	return func() { _ = windows.CloseHandle(handle) }, true, nil
 }
 
-func platformAlreadyRunning() {
-	// The second launch is the foreground process, so it is the one Windows
-	// allows to bring the first instance's window forward.
-	deadline := time.Now().Add(5 * time.Second)
-	trayWindow := uintptr(0)
+// A tray may already be gone while the first process is shutting down.
+// Recheck the mutex instead of silently discarding a launch in that interval.
+func acquireOrActivate(try func() (func(), bool, error), findTray, findDesktop func(string) uintptr, timeout time.Duration) (func(), bool, error) {
+	deadline := time.Now().Add(timeout)
+	var notified uintptr
 	for {
-		if window := findWindowByTitle(desktopWindowTitle); window != 0 {
-			activateWindow(window)
-			return
+		release, first, err := try()
+		if err != nil || first {
+			return release, first, err
 		}
-		if trayWindow == 0 {
-			trayWindow = findWindowByClass(floeTrayWindowClass)
-			if trayWindow != 0 {
-				// The native window may have been closed to the tray; ask the
-				// running instance to reopen or restore it.
-				_, _, _ = procPostMessage.Call(trayWindow, wmShowDesktop, 0, 0)
+		if window := findDesktop(desktopWindowTitle); window != 0 {
+			// The second launch is allowed to bring the first instance forward.
+			activateWindow(window)
+			return release, false, nil
+		}
+		if tray := findTray(floeTrayWindowClass); tray != 0 && tray != notified {
+			if ok, _, _ := procPostMessage.Call(tray, wmShowDesktop, 0, 0); ok != 0 {
+				notified = tray
 			}
 		}
 		if time.Now().After(deadline) {
-			return
+			return nil, false, errors.New("已有 Floe 进程正在启动或退出，但未能打开工作区。请稍后重试，或从系统托盘退出 Floe 后重新打开。")
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond)
 	}
 }
 

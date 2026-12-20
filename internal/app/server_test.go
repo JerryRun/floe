@@ -5,6 +5,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"floe/internal/core"
 )
 
 func TestMarkdownPreviewAssetsBundled(t *testing.T) {
@@ -104,5 +107,30 @@ func TestLocalHostAcceptsLocalhostAndNumericLoopback(t *testing.T) {
 		if server.isLocalHost(host) {
 			t.Errorf("isLocalHost(%q) = true, want false", host)
 		}
+	}
+}
+
+// A peer can stop responding after login (for example, a laptop moves
+// between networks). It must not hold the Windows single-instance lock.
+func TestShutdownDoesNotWaitForRemoteSFTPEOF(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	port, pin := sshFixture(t, release)
+	m := core.NewManager()
+	p, err := m.Connect(core.ConnectRequest{Host: "127.0.0.1", Port: port, User: "tester", Password: "fixture-password", Fingerprint: pin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, _ := m.Get(p.ID)
+	// Also open the separate transfer channel.
+	if _, err := fs.OpenRead("/missing"); err == nil {
+		t.Fatal("unexpected file")
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); _ = m.Close() }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("closing SFTP blocked on peer EOF")
 	}
 }

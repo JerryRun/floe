@@ -120,6 +120,15 @@ Windows 桌面版默认打开原生窗口。可运行 `Floe.exe --gui=false --no
 
 点击左侧服务器区域的 `+`，填写会话名称、协议、地址、端口和登录信息。首次连接 SFTP 主机时，请通过服务器控制台或管理员提供的信息核对 SHA-256 主机指纹。
 
+**通过 FRP 访问内网 SSH**：访问端只需 Floe.exe，不用另外安装 frpc。设备端仍须运行 frpc 并注册代理，公网侧仍需 frps。普通 TCP 映射继续使用「直接连接」。
+
+1. 在桌面版或 Web 版搜索框旁点击「管理 FRP 节点」，填写 frps 地址、控制端口、Token 和可选的 FRP 用户。建议启用 TLS；使用受信证书的节点可在高级设置中开启系统 CA 校验。测试节点只验证登录，不验证设备是否在线。
+2. 在 SFTP 会话中选择节点和连接方式。**STCP** 通过节点中转；**XTCP** 仅尝试 P2P；**FRP 自动** 默认先等待 3 秒建立 XTCP，失败再尝试 STCP。自动模式要求设备端分别注册两个不同名称的代理，且指向同一个 SSH 服务。FTP 只支持直接连接。
+3. 代理名称填写设备端的 `name`，访问密钥填写对应的 `secretKey`，不是节点 Token 或 SSH 密码。跨用户访问时在高级设置填写代理所属用户，并请管理员确认访问权限。需要时可配置 STUN 地址、QUIC/KCP、压缩和本机回环端口。
+4. 填写 SSH 登录信息，点「测试连接」或「保存并连接」。首次连接请独立核对主机指纹。不同线路共用同一 SSH 身份；密钥变化不会自动放行。点击面板底部的 P2P 或中转状态可查看实际代理。回退发生在单次建连时，不会迁移已建立的 SSH 连接。
+
+Floe 在进程内运行 Visitor，SFTP 使用内存流，外部 SSH 终端通过 `127.0.0.1` 连接。默认由系统分配端口。已打开的面板、预览和传输任务会持有会话；闲置约 2 分钟后释放 SFTP，最后一条连接关闭约 1 分钟后释放 Visitor。退出 Floe Core 会关闭隧道。修改节点在下次新建连接时生效。请仅使用可信节点，妥善保护数据目录中的 `frp_nodes.json`、`sessions.json` 和 `session.key`。
+
 ### 4. 打开第二个位置
 
 在另一侧打开本地目录、另一台服务器或支持 SFTP/FTP 的 NAS。左右两侧可以是以下任意组合：
@@ -200,6 +209,7 @@ GUI 与 `floe ctl` 共用同一个 `Floe.exe`。CLI 可以在浏览器工作区�
 .\Floe.exe ctl help
 .\Floe.exe ctl sessions
 .\Floe.exe ctl session show <会话ID>
+.\Floe.exe ctl frp-nodes  # 列出已配置的节点 ID（不输出令牌）
 .\Floe.exe ctl session add --name build --host 192.0.2.10 --user root --password-stdin
 .\Floe.exe ctl session update <会话ID> --keepalive --alive-interval 60 --alive-count 3
 .\Floe.exe ctl session delete <会话ID>
@@ -226,7 +236,8 @@ Floe 的工作区由本机 Core 提供，运行数据默认保存在 `%LOCALAPPD
 
 | 文件 | 内容 |
 | --- | --- |
-| `sessions.json` | 已保存的服务器会话 |
+| `sessions.json` | 已保存的服务器会话和加密的 FRP 访问密钥 |
+| `frp_nodes.json` | 可复用的 FRP 节点与加密的 Token |
 | `session.key` | 会话凭据的本地加密密钥 |
 | `tasks.json` | 传输任务与恢复信息 |
 | `activity.json` | 最多 1000 条操作日志 |
@@ -315,6 +326,22 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass \
   -BootstrapURL "http://localhost:7581/"
 
 ./tools/build-readme-demo.sh
+```
+
+### FRP 命令行与开发验证
+
+`ctl session add` 和 `ctl session update` 支持 `--frp-stdin`，从标准输入读取配置对象，不把密钥放入命令行。示例结构（请通过安全输入提供真实值）：
+
+```json
+{"node_id":"frp-节点ID","mode":"auto","xtcp_name":"device-x","stcp_name":"device-s","xtcp_key":"示例密钥","shared":true,"timeout_ms":3000}
+```
+
+`--frp-stdin` 不与 `--password-stdin` 共用；可先创建使用密钥文件的会话，或另一次 `session update` 设置 SSH 密码。普通更新保留 FRP 配置。用 `--direct --host HOST --port PORT` 改回直接连接。
+
+可选集成测试使用本机的官方 frps/frpc 二进制作为测试服务器和设备端（验证版本 v0.72.1），自动建立临时回环 SSH、SFTP、STUN 服务，无需真实凭据。二进制仅供测试，不随 Floe 分发：
+
+```bash
+FLOE_TEST_FRPS=/path/to/frps FLOE_TEST_FRPC=/path/to/frpc go test ./internal/app -run '^TestLocalFRP$' -count=1 -v
 ```
 
 ## Feedback

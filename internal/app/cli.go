@@ -2,6 +2,7 @@ package app
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"floe/internal/core"
+	"floe/internal/tunnel"
 )
 
 const cliReadLimit = int64(256 << 20)
@@ -61,6 +63,10 @@ func RunCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	command := remaining[0]
 	commandArgs := remaining[1:]
 	switch command {
+	case "frp-nodes":
+		for _, n := range store.listNodes() {
+			fmt.Fprintf(stdout, "%s\t%s\t%s\n", n.ID, n.Name, n.Address())
+		}
 	case "sessions":
 		err = cliSessions(store, commandArgs, stdout)
 	case "session":
@@ -94,6 +100,7 @@ func printCLIUsage(w io.Writer) {
   floe ctl help
   floe ctl [--data-dir DIR] logs [--limit N]
   floe ctl [--data-dir DIR] logs clear
+  floe ctl [--data-dir DIR] frp-nodes
   floe ctl [--data-dir DIR] sessions
   floe ctl [--data-dir DIR] session show <会话ID>
   floe ctl [--data-dir DIR] session add [选项]
@@ -110,6 +117,8 @@ func printCLIUsage(w io.Writer) {
 会话选项:
   --name NAME --protocol sftp|ftp --host HOST --port PORT --user USER
   --password VALUE | --password-stdin
+  --frp-stdin  从标准输入读取 FRP 配置 JSON（不可与 --password-stdin 同用）
+  --direct     切换回直接连接，需指定 --host
   --auth password|key --private-key PATH --group GROUP
   --keepalive --alive-interval 60 --alive-count 3
 
@@ -173,6 +182,9 @@ func cliSessionShow(store *sessionStore, id string, stdout io.Writer) error {
 	fmt.Fprintf(w, "ID\t%s\n名称\t%s\n分组\t%s\n协议\t%s\n主机\t%s\n端口\t%d\n用户\t%s\n登录方式\t%s\n已保存密码/口令\t%s\n私钥\t%s\n主机指纹\t%s\n",
 		details.ID, details.Name, details.Group, strings.ToUpper(details.Protocol), details.Host, details.Port,
 		details.User, authMethodLabel(details.AuthMethod), yesNo(details.HasPassword), emptyDash(details.PrivateKey), emptyDash(details.Fingerprint))
+	if c := details.FRP; c != nil {
+		fmt.Fprintf(w, "FRP 节点\t%s\n模式\t%s\nXTCP 代理\t%s\nSTCP 代理\t%s\n", c.NodeID, c.Mode, c.XName, c.SName)
+	}
 	if details.Protocol == "sftp" {
 		fmt.Fprintf(w, "SSH 心跳\t%s\n心跳间隔\t%d 秒\n允许失败次数\t%d\n",
 			yesNo(details.SSHKeepAlive), details.ServerAliveInterval, details.ServerAliveCountMax)
@@ -205,6 +217,8 @@ func cliSessionSave(store *sessionStore, id string, args []string, stdin io.Read
 	}
 	flags := flag.NewFlagSet("session", flag.ContinueOnError)
 	flags.SetOutput(stderr)
+	frpStdin := flags.Bool("frp-stdin", false, "从标准输入读取 FRP 会话配置 JSON")
+	direct := flags.Bool("direct", false, "切换为直接连接")
 	flags.StringVar(&options.name, "name", options.name, "会话名称")
 	flags.StringVar(&options.protocol, "protocol", options.protocol, "sftp 或 ftp")
 	flags.StringVar(&options.host, "host", options.host, "服务器主机")
@@ -224,6 +238,23 @@ func cliSessionSave(store *sessionStore, id string, args []string, stdin io.Read
 	}
 	if flags.NArg() != 0 {
 		return fmt.Errorf("无法识别的会话参数: %s", strings.Join(flags.Args(), " "))
+	}
+	if *frpStdin {
+		if options.passwordStdin || *direct {
+			return errors.New("--frp-stdin 不能与 --direct 或 --password-stdin 同用")
+		}
+		var cfg tunnel.Config
+		decoder := json.NewDecoder(io.LimitReader(stdin, 1<<20))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&cfg); err != nil {
+			return errors.New("FRP 配置 JSON 无效")
+		}
+		request.FRP = &cfg
+	} else if *direct {
+		if request.FRP != nil && options.host == request.Host {
+			return errors.New("切换为直接连接时请指定 --host")
+		}
+		request.FRP = nil
 	}
 	if options.passwordStdin && options.password != "" {
 		return errors.New("--password 与 --password-stdin 不能同时使用")
@@ -362,7 +393,7 @@ func connectCLIProvider(store *sessionStore, manager *core.Manager, id string, i
 		candidateFingerprint = unknown.Fingerprint
 	}
 	var changed *core.HostKeyChangedError
-	if errors.As(err, &changed) {
+	if errors.As(err, &changed) && request.FRP == nil {
 		fmt.Fprintf(stdout, "警告：服务器主机密钥已变化。\n原指纹: %s\n新指纹: %s\n请先通过可信渠道核对。确认替换并连接？[y/N] ", changed.Expected, changed.Received)
 		candidateFingerprint = changed.Received
 	}

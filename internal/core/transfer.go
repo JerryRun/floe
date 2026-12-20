@@ -241,6 +241,20 @@ func cloneTask(task *TransferTask) TransferTask {
 	return copy
 }
 
+// ActiveProviders avoids copying the block lists of historical transfers.
+func (e *TransferEngine) ActiveProviders() map[string]bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	active := make(map[string]bool)
+	for id := range e.runs {
+		if task := e.tasks[id]; task != nil {
+			active[task.SourceProvider] = true
+			active[task.TargetProvider] = true
+		}
+	}
+	return active
+}
+
 func (e *TransferEngine) List() []TransferTask {
 	e.mu.RLock()
 	defer e.mu.RUnlock()

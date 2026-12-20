@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -198,6 +199,7 @@ func (s *Server) openTerminal(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "TERMINAL_KIND_INVALID", "不支持的 Terminal 类型", "")
 		return
 	}
+	defer s.lockSession(req.Provider)()
 	target, connected := s.manager.Target(req.Provider)
 	if !connected {
 		writeError(w, http.StatusBadRequest, "SSH_TARGET_MISSING", "该面板不是已连接的 SFTP 会话", "")
@@ -208,10 +210,16 @@ func (s *Server) openTerminal(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "SSH_SESSION_MISSING", "找不到该 SSH 会话配置", errorDetail(err))
 		return
 	}
-	// The Core has already connected with the session's trusted SHA-256 host
-	// fingerprint. Let OpenSSH add a previously unknown key to its own
-	// known_hosts, while still rejecting a changed key on later connections.
+	// Direct sessions use the user's known_hosts. For an ephemeral loopback
+	// endpoint pass OpenSSH only the host key that Core has already verified.
 	sshArgs := buildSSHArgs(saved, target)
+	if target.Route != nil {
+		sshArgs, err = s.tunnelSSHArgs(saved, target)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "SSH_PIN_FAILED", "无法准备 SSH 主机校验", err.Error())
+			return
+		}
+	}
 
 	var token, endpoint string
 	if boolValue(saved.TerminalAutoPassword, true) && saved.Password != "" {
@@ -445,4 +453,27 @@ func LaunchPowerShell(cwd string) error {
 	}
 	args = append(args, "--title", "PowerShell", preferredPowerShell(), "-NoLogo")
 	return startWindowsTerminal(args)
+}
+
+// Pin the exact key verified by Core, never a transient localhost:port entry.
+func (s *Server) tunnelSSHArgs(saved core.ConnectRequest, target core.ConnectionTarget) ([]string, error) {
+	if target.HostKey == "" || target.Host != "127.0.0.1" || strings.HasPrefix(target.User, "-") {
+		return nil, errors.New("无效的 FRP 终端目标")
+	}
+	alias := fmt.Sprintf("floe-%x", sha256.Sum256([]byte(saved.ID+"\x00"+target.HostKey)))
+	dir := filepath.Join(s.dataDir, "terminal")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(dir, alias+".known_hosts")
+	if err := os.WriteFile(path, []byte(alias+" "+target.HostKey), 0600); err != nil {
+		return nil, err
+	}
+	quotedPath := strings.ReplaceAll(filepath.ToSlash(path), "%", "%%")
+	opts := []string{
+		"-o", "StrictHostKeyChecking=yes", "-o", "HostKeyAlias=" + alias,
+		"-o", `UserKnownHostsFile="` + quotedPath + `"`, "-o", "GlobalKnownHostsFile=none",
+		"-o", "UpdateHostKeys=no", "-o", "CheckHostIP=no",
+	}
+	return append(opts, buildSSHArgs(saved, target)[2:]...), nil
 }

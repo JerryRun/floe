@@ -14,7 +14,6 @@ import (
 )
 
 func acquireSingleInstance() (func(), bool, error) { return func() {}, true, nil }
-func platformAlreadyRunning()                      {}
 func platformFatal(message string)                 { fmt.Fprintln(os.Stderr, message) }
 
 func runPlatform(server *app.Server, url, _ string, done <-chan error, noOpen, openGUI bool, preferences *app.Preferences) {

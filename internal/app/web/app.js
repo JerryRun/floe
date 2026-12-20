@@ -154,6 +154,7 @@ async function loadProviders(refreshTree = true) {
     return (order[a.kind] ?? 3) - (order[b.kind] ?? 3) || a.name.localeCompare(b.name);
   });
   refreshSessionGroups();
+  for (const side of ["left", "right"]) frp.renderRoute(side);
   if (refreshTree) renderSessionTree();
 }
 
@@ -254,6 +255,8 @@ function renderSessionTree() {
       item.draggable = true;
       item.title = sessionTooltip(provider);
       item.innerHTML = `<span class="session-icon">${sessionIcon(provider)}</span><span class="session-name">${escapeHTML(provider.name)}</span>`;
+      if (provider.connecting) { const pending = document.createElement("small"); pending.textContent = "连接中…"; item.append(pending); }
+      else frp.badge(item, provider.route);
       item.addEventListener("click", () => { state.sessionSelected = provider.id; });
       item.addEventListener("dblclick", () => openSession("right", provider.id));
       if (provider.kind !== "local") {
@@ -447,7 +450,7 @@ async function deletePublishTemplate(template) {
 function sessionTooltip(provider) {
   if (provider.kind === "local") return "本地文件系统\n双击打开，或拖到任一标签栏";
   const protocol = (provider.kind || "session").toUpperCase();
-  const endpoint = provider.host ? `${provider.host}:${provider.port || (provider.kind === "ftp" ? 21 : 22)}` : (provider.location || "未连接");
+  const endpoint = provider.frp_mode ? `FRP ${provider.frp_mode} · ${provider.route?.proxy || provider.location}` : provider.host ? `${provider.host}:${provider.port || (provider.kind === "ftp" ? 21 : 22)}` : (provider.location || "未连接");
   const lines = [`协议：${protocol}`, `地址：${endpoint}`];
   if (provider.user) lines.push(`用户：${provider.user}`);
   if (provider.auth_method) lines.push(`认证：${provider.auth_method === "key" ? "SSH 密钥" : "密码"}`);
@@ -501,7 +504,11 @@ async function openSession(side, providerID, path = "") {
   let provider = providerByID(providerID);
   let justConnected = false;
   if (provider && provider.kind !== "local" && !provider.connected) {
-    if (!await connectSavedSession(providerID)) return;
+    if (provider.connecting) return;
+    provider.connecting = true;
+    renderSessionTree();
+    try { if (!await connectSavedSession(providerID)) return; }
+    finally { provider.connecting = false; renderSessionTree(); }
     justConnected = true;
     await loadProviders(false);
     provider = providerByID(providerID);
@@ -541,6 +548,10 @@ async function connectSavedSession(providerID, fingerprint = "") {
     if (error.payload?.code === "HOST_KEY_CHANGED") {
       const expected = error.payload.expected;
       const received = error.payload.received;
+      if (providerByID(providerID)?.frp_mode) {
+        alert(`FRP 目标主机密钥已变化，已拒绝连接。请核对两个代理是否指向同一台设备。\n原指纹：${expected}\n新指纹：${received}`);
+        return false;
+      }
       const confirmed = confirm(`警告：服务器主机密钥已变化！\n\n原指纹：\n${expected}\n\n新指纹：\n${received}\n\n这可能是服务器重装、密钥轮换，也可能是中间人攻击。请先通过服务器控制台或管理员核对新指纹。\n\n确认新指纹可信并替换保存值？`);
       if (confirmed) return connectSavedSession(providerID, received);
       return false;
@@ -646,6 +657,7 @@ function moveTab(fromSide, toSide, providerID) {
 async function loadPanel(side, allowReconnect = true) {
   const panel = state.panels[side];
   const loadID = ++panel.loadID;
+  frp.renderRoute(side);
   const tab = currentTab(side);
   const el = panelElements(side);
   if (!tab) return;
@@ -706,7 +718,7 @@ async function loadPanel(side, allowReconnect = true) {
     resolvePanelLinks(side);
   } catch (error) {
     if (loadID !== panel.loadID) return;
-    if (allowReconnect && error.payload?.code === "CONNECTION_LOST" && provider?.kind !== "local") {
+    if (allowReconnect && ["CONNECTION_LOST","PROVIDER_NOT_FOUND"].includes(error.payload?.code) && provider?.kind !== "local") {
       el.canvas.innerHTML = '<div class="empty-files">连接已断开，正在重新连接…</div>';
       const reconnected = await connectSavedSession(tab.provider);
       await loadProviders();
@@ -3388,6 +3400,7 @@ function formatDuration(seconds) {
 }
 
 function refreshLogs(logs) {
+  if (logs?.[0]?.message === "已释放空闲会话" && logs[0].id !== state.logs[0]?.id) loadProviders().catch(() => {});
   state.logs = logs || [];
 	$("#logCount").textContent = state.logs.length || "";
   if (state.taskFilter === "logs") renderTaskList();
@@ -3577,24 +3590,35 @@ async function clearTaskHistory() {
 
 function statusLabel(status) { return ({ running: "传输", verifying: "校验", paused: "暂停", failed: "失败", completed: "完成", skipped: "已跳过" })[status] || status; }
 
-async function saveConnection(form, connectAfterSave) {
+async function saveConnection(form, connectAfterSave, test = false) {
   const data = Object.fromEntries(new FormData(form));
   data.port = Number(data.port || (data.protocol === "ftp" ? 21 : 22));
   data.ssh_keep_alive = data.protocol === "sftp" && form.elements.ssh_keep_alive.checked;
   data.terminal_auto_password = data.protocol === "sftp" && form.elements.terminal_auto_password.checked;
   data.server_alive_interval = Number(form.elements.server_alive_interval.value || 60);
   data.server_alive_count_max = Number(form.elements.server_alive_count_max.value || 3);
-  if (!data.host.trim()) { toast("主机不能为空", "error"); form.elements.host.focus(); return; }
-  if (data.protocol === "sftp" && !data.user.trim()) { toast("SFTP 用户名不能为空", "error"); form.elements.user.focus(); return; }
+  data.frp = frp.config();
+  if (!data.frp && !data.host.trim()) { frp.message("主机不能为空", true); form.elements.host.focus(); return; }
+  if (data.protocol === "sftp" && !data.user.trim()) { frp.message("SFTP 用户名不能为空", true); form.elements.user.focus(); return; }
+  frp.busy(true);
   try {
     if (data.protocol === "sftp" && data.auth_method === "key" && $("#privateKeyUpload").files[0]) {
       const file = $("#privateKeyUpload").files[0];
       if (file.size > 2 * 1024 * 1024) throw new Error("SSH 私钥文件不能超过 2 MB");
-      const imported = await api("/api/v1/sessions/private-key", {
-        method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
-      });
-      data.private_key = imported.path;
+      if (test) {
+        const key = new Uint8Array(await file.arrayBuffer());
+        let binary = "";
+        for (let i=0; i<key.length; i+=8192) binary+=String.fromCharCode(...key.subarray(i,i+8192));
+        data.test_key = btoa(binary);
+        key.fill(0);
+      } else {
+        const imported = await api("/api/v1/sessions/private-key", {
+          method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
+        });
+        data.private_key = imported.path;
+      }
     }
+    if (test) return await frp.test(data);
     const provider = await api("/api/v1/sessions", { method: "POST", body: JSON.stringify(data) });
     hideSessionGroupMenu();
     $("#connectionDialog").close(); form.reset();
@@ -3603,8 +3627,8 @@ async function saveConnection(form, connectAfterSave) {
     toast("会话已保存");
     if (connectAfterSave) await openSession("right", provider.id);
   } catch (error) {
-    toast(`${error.message}${error.payload?.detail ? `：${error.payload.detail}` : ""}`, "error");
-  }
+    frp.message(`${error.message}${error.payload?.detail ? `：${error.payload.detail}` : ""}`, true);
+  } finally { frp.busy(false); }
 }
 
 function prepareNewSession(show = true) {
@@ -3624,6 +3648,7 @@ function prepareNewSession(show = true) {
 	form.elements.server_alive_interval.value = "60";
 	form.elements.server_alive_count_max.value = "3";
 	setConnectionProtocol("sftp", true);
+	frp.reset();
 	if (show) $("#connectionDialog").showModal();
 }
 
@@ -3639,6 +3664,7 @@ async function editSession(id) {
 		form.dataset.hasSecret = details.has_password ? "true" : "false";
 		form.dataset.originalAuth = details.auth_method || (details.private_key ? "key" : "password");
 		setConnectionProtocol(details.protocol, false);
+		await frp.reset(details.frp);
 		form.elements.auth_method.value = details.auth_method || (details.private_key ? "key" : "password");
 		$("#privateKeyUpload").value = "";
 		$("#privateKeySelection").textContent = details.private_key ? "已保存密钥；重新选择文件可替换" : "请选择客户端私钥，不能使用 .pub 公钥文件";
@@ -3686,6 +3712,7 @@ async function deleteSession(provider) {
 function setConnectionProtocol(protocol, resetPort = true) {
   const form = $("#connectionForm");
   form.elements.protocol.value = protocol;
+  frp.protocol(protocol);
 	if (protocol === "ftp") form.elements.auth_method.value = "password";
 	$("#authMethodField").classList.toggle("hidden", protocol === "ftp");
 	$("#sshKeepAliveToggle").classList.toggle("hidden", protocol === "ftp");

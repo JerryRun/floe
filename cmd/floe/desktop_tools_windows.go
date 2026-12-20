@@ -59,6 +59,9 @@ func (w *desktopWorkspace) sessionSidebar(c *ui.Context) {
 				ui.Icon(c, iconSearch).Width(24).FontSize(17).TextColor(ui.Hex("#46535a"))
 				ui.TextInputBase(c, &w.sessionQuery).Grow(1).MinWidth(0).Height(23).
 					Padding(0, 5, 0, 0).Label("搜索会话").Placeholder("搜索会话")
+				if desktopIconButton(c, iconDrive, "管理 FRP 节点", w.session.editing).Size(25, 23).Clicked() {
+					w.manageNodes()
+				}
 				add := desktopIconButton(c, iconAdd, "添加会话", w.session.editing).Size(25, 23).Radius(0).
 					BorderWidth(0, 0, 0, 1).BorderColor(ui.Hex("#e5e8ea"))
 				if add.Clicked() {
@@ -109,6 +112,9 @@ func (w *desktopWorkspace) sessionSidebar(c *ui.Context) {
 					}
 					heading := ui.Button(c, "").Label(group).FillWidth().Height(28).Padding(0, 8).Gap(5).
 						Background(ui.Transparent).Border(0, ui.Transparent)
+					if heading.Hovered() {
+						heading.Background(ui.Hex("#e4e7e9"))
+					}
 					heading.Children(func() {
 						icon := iconNext
 						if *expanded {
@@ -136,9 +142,11 @@ func (w *desktopWorkspace) sessionRow(c *ui.Context, provider core.ProviderInfo)
 	active := w.panel(w.activePane).location.provider == provider.ID
 	row := ui.Button(c, "").Key(provider.ID).Label(provider.Name).FillWidth().Height(28).
 		Padding(0, 8, 0, 25).Gap(7).Background(ui.Transparent).Border(0, ui.Transparent).
-		Tooltip(providerLabel(provider) + " · " + provider.Host).AccessSelected(active).Drag(provider)
+		Tooltip(sessionHint(provider)).AccessSelected(active).Drag(provider)
 	if active {
 		row.Background(ui.Hex("#dceff1"))
+	} else if row.Hovered() {
+		row.Background(ui.Hex("#e4e7e9"))
 	}
 	row.Children(func() {
 		color, icon := ui.Hex("#899399"), iconCloud
@@ -152,6 +160,15 @@ func (w *desktopWorkspace) sessionRow(c *ui.Context, provider core.ProviderInfo)
 		text := ui.Text(c, provider.Name).SingleLine().Grow(1).TextColor(c.Theme().Text)
 		if active {
 			text.TextColor(ui.Hex("#125b63"))
+		}
+		if w.pendingSessions[provider.ID] {
+			ui.Text(c, "连接中…").FontSize(11).TextColor(c.Theme().TextMuted)
+		} else if r := provider.Route; r != nil {
+			label, color, bg := "P2P", ui.Hex("#116656"), ui.Hex("#e2f4ef")
+			if r.Path == "stcp" {
+				label, color, bg = "中转", ui.Hex("#905614"), ui.Hex("#fff4dd")
+			}
+			ui.Text(c, label).FontSize(11).TextColor(color).Background(bg).Padding(1, 4)
 		}
 	})
 	if row.DoubleClicked() {

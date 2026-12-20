@@ -8,7 +8,7 @@ const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 
-const source = ["workbench-data.js", "preview-reload.js", "app.js", "pdf-preview.js", "data-tools.js", "toolbox.js"].map((file) => fs.readFileSync(path.join(__dirname, file), "utf8")).join("\n");
+const source = ["workbench-data.js", "preview-reload.js", "frp.js", "app.js", "pdf-preview.js", "data-tools.js", "toolbox.js"].map((file) => fs.readFileSync(path.join(__dirname, file), "utf8")).join("\n");
 const nodes = new Map();
 
 function makeNode(key) {
@@ -111,6 +111,7 @@ const previewStrips = [resolve("#previewTabs"), resolve("#editorPreviewTabs"), r
 const document = {
   body,
   documentElement: resolve("html"),
+  getElementById: id => resolve("#"+id),
   querySelector: resolve,
   querySelectorAll: (selector) => selector === "[data-preview-strip]" ? previewStrips : [],
   createElement: (tag) => {

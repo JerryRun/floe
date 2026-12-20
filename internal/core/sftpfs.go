@@ -403,22 +403,26 @@ func (s *SFTPFS) Close() error {
 		if s.keepAliveStop != nil {
 			close(s.keepAliveStop)
 		}
-		var errs []error
-		if s.dataClient != nil && s.dataClient != s.client {
-			errs = append(errs, s.dataClient.Close())
-		}
-		if s.client != nil {
-			errs = append(errs, s.client.Close())
-		}
-		// Closing SSH also releases a keepalive request blocked in transport,
-		// so Close cannot leak its background goroutine.
+		// sftp.Client.Close waits for the peer to send EOF. A dead network
+		// can leave that read blocked long after the tray and HTTP server exit.
+		// Closing our transport first wakes both SFTP readers and any keepalive.
 		if s.ssh != nil {
-			errs = append(errs, s.ssh.Close())
+			s.closeErr = s.ssh.Close()
+		}
+		// Wait for an in-flight transferClient initialization, or prevent one.
+		s.dataOnce.Do(func() {})
+		for _, client := range []*sftp.Client{s.dataClient, s.client} {
+			if client != nil {
+				if s.ssh != nil {
+					_ = client.Wait()
+				} else {
+					s.closeErr = errors.Join(s.closeErr, client.Close())
+				}
+			}
 		}
 		if s.keepAliveDone != nil {
 			<-s.keepAliveDone
 		}
-		s.closeErr = errors.Join(errs...)
 	})
 	return s.closeErr
 }

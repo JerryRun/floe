@@ -1,0 +1,1389 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src 'self' file:; form-action 'none'"
+  />
+  <title>Floe · FRP 会话交互原型</title>
+  <style>
+    :root {
+      --ink: #202a30;
+      --muted: #596970;
+      --line: #cfd6d9;
+      --hair: #e4e9ec;
+      --chrome: #f1f3f4;
+      --accent: #167783;
+      --teal: #106973;
+      --tint: #dceff1;
+      --amber: #905614;
+      --mono: Consolas, "Noto Sans Mono", monospace;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      font:
+        13px/1.45 "Segoe UI",
+        "Microsoft YaHei UI",
+        "Microsoft YaHei",
+        sans-serif;
+      color: var(--ink);
+      background: white;
+    }
+    button,
+    input,
+    select {
+      color: inherit;
+      font: inherit;
+      min-width: 0;
+    }
+    button,
+    select,
+    summary {
+      cursor: pointer;
+    }
+    button,
+    input,
+    select {
+      height: 31px;
+      border: 1px solid #c1cbd0;
+      border-radius: 2px;
+      background: white;
+      padding: 0 9px;
+    }
+    button,
+    .row,
+    header,
+    footer,
+    .tab,
+    .bar,
+    .tree,
+    .status,
+    .check,
+    .section {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    button {
+      justify-content: center;
+      white-space: nowrap;
+    }
+    button:hover {
+      background: #edf6f7;
+      border-color: #8eb4bc;
+    }
+    button:disabled {
+      cursor: default;
+      color: #738088;
+      background: var(--chrome);
+    }
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+    .primary {
+      background: var(--accent);
+      color: white;
+      border-color: var(--accent);
+    }
+    .primary:hover {
+      background: #105e67;
+    }
+    .flat {
+      background: none;
+      border: 0;
+      padding: 0 5px;
+      color: var(--teal);
+    }
+    svg {
+      width: 17px;
+      height: 17px;
+      flex-shrink: 0;
+      vertical-align: middle;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.6;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .grow {
+      flex: 1;
+      min-width: 0;
+    }
+    .muted,
+    small {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .code {
+      font: 12px var(--mono);
+    }
+    [hidden] {
+      display: none !important;
+    }
+    .end {
+      margin-left: auto;
+    }
+    .clip {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    /* Review controls are separate from the application frame. */
+    nav {
+      height: 42px;
+      display: flex;
+      align-items: center;
+      padding: 0 14px;
+      background: #24363c;
+      color: #eaf8fa;
+      gap: 6px;
+      overflow: auto;
+      white-space: nowrap;
+    }
+    nav strong {
+      margin-right: 18px;
+      font-size: 12px;
+    }
+    nav button {
+      background: none;
+      color: #deebee;
+      height: 28px;
+      padding: 0 13px;
+      border: none;
+    }
+    nav button:hover,
+    nav .on {
+      background: #42616b;
+      color: white;
+    }
+    nav small {
+      color: #ccdde3;
+    }
+    #frame {
+      position: relative;
+      height: calc(100dvh - 42px);
+      overflow: hidden;
+    }
+    main {
+      height: 100%;
+      min-width: 940px;
+      display: grid;
+      grid-template-columns: 216px 1fr 6px 1fr;
+      grid-template-rows: 1fr 176px;
+    }
+    aside {
+      background: var(--chrome);
+      border-right: 1px solid var(--line);
+      grid-row: 1/3;
+    }
+    .brand {
+      height: 35px;
+      background: #f8f9fa;
+      padding: 0 9px;
+      border-bottom: 1px solid var(--line);
+    }
+    .tab {
+      height: 32px;
+      background: var(--chrome);
+      border-bottom: 1px solid var(--line);
+      gap: 0;
+      color: var(--muted);
+    }
+    .tab span,
+    .tab b {
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 0 14px;
+      border-right: 1px solid var(--line);
+      font-size: 12px;
+    }
+    .tab b {
+      color: var(--teal);
+      background: white;
+      border-bottom: 2px solid var(--accent);
+    }
+    aside .tab > * {
+      flex: 1;
+    }
+    .search {
+      margin: 7px;
+      background: white;
+      border: 1px solid var(--line);
+      height: 28px;
+      padding-left: 6px;
+    }
+    .search button {
+      height: 26px;
+      border-left: 1px solid var(--hair);
+    }
+    .tree {
+      padding: 0 10px 0 24px;
+      height: 30px;
+      width: 100%;
+      border: none;
+      background: none;
+      justify-content: flex-start;
+    }
+    .group {
+      padding-left: 7px;
+      font-weight: 600;
+      gap: 4px;
+    }
+    .tree svg,
+    .tab svg,
+    .bar svg {
+      color: var(--teal);
+    }
+    .selected {
+      background: var(--tint);
+    }
+    .tag {
+      font-size: 11px;
+      background: #e2f4ef;
+      color: #116656;
+      border: 1px solid #b8ded5;
+      padding: 1px 6px;
+      border-radius: 3px;
+      margin-left: auto;
+    }
+    .relay {
+      color: var(--amber);
+      background: #fff4dd;
+      border-color: #eed4a5;
+    }
+    .divider {
+      background: #e5e9eb;
+      border: solid var(--line);
+      border-width: 0 1px;
+    }
+    .pane {
+      position: relative;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    .pane .tab b {
+      margin: 3px 0 0 4px;
+      border: 1px solid var(--line);
+      border-bottom-color: white;
+      color: var(--ink);
+      font-weight: 400;
+    }
+    .bar {
+      padding: 5px 9px;
+      border-bottom: 1px solid var(--line);
+      gap: 11px;
+    }
+    .path {
+      border: 1px solid var(--line);
+      padding: 5px 8px;
+    }
+    .action {
+      background: #edf8f9;
+      color: var(--teal);
+      border: 1px solid #b2d3d8;
+      padding: 3px 9px;
+      gap: 4px;
+    }
+    .files {
+      overflow: hidden;
+      flex: 1;
+    }
+    .file {
+      height: 30px;
+      display: grid;
+      grid-template-columns: 1fr 90px 130px 104px;
+      align-items: center;
+    }
+    .file > * {
+      padding: 0 9px;
+    }
+    .file .code {
+      color: var(--muted);
+    }
+    .linehead {
+      height: 27px;
+      background: #f6f8f9;
+      color: #47565c;
+      border-bottom: 1px solid var(--line);
+      font-size: 12px;
+    }
+    .linehead > * {
+      border-right: 1px solid var(--hair);
+    }
+    .file svg {
+      color: #486684;
+    }
+    .file.folder svg {
+      color: #ae6910;
+    }
+    .status {
+      height: 29px;
+      border-top: 1px solid var(--line);
+      padding: 0 9px;
+      background: var(--chrome);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    #badge {
+      height: 25px;
+      font-weight: 600;
+    }
+    #badge.relay {
+      background: none;
+    }
+    .log {
+      grid-column: 2/-1;
+      border-top: 1px solid var(--line);
+      font-size: 12px;
+    }
+    .log .tab b {
+      border-top: 2px solid var(--accent);
+      border-bottom: 0;
+    }
+    .logline {
+      display: grid;
+      grid-template-columns: 83px 64px auto;
+      align-items: center;
+      height: 28px;
+      border-bottom: 1px solid #edf0f1;
+      padding: 0 12px;
+    }
+    .logline b {
+      color: var(--teal);
+      font-weight: 600;
+    }
+    .logline time {
+      color: var(--muted);
+      font: 12px var(--mono);
+    }
+    .warn {
+      color: var(--amber);
+    }
+    /* Dialogs */
+    #shade {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      background: #1e293346;
+      padding: 10px;
+      overflow: auto;
+    }
+    .dialog,
+    #route {
+      background: white;
+      border: 1px solid #acb8bd;
+      box-shadow: 0 15px 48px #192c3640;
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .dialog {
+      width: min(644px, calc(100vw - 20px));
+      display: flex;
+      flex-direction: column;
+      max-height: calc(100dvh - 62px);
+    }
+    header,
+    footer {
+      flex-shrink: 0;
+      background: var(--chrome);
+      padding: 0 16px;
+    }
+    header {
+      height: 42px;
+      border-bottom: 1px solid var(--line);
+      font-size: 15px;
+      font-weight: 600;
+    }
+    header svg {
+      color: var(--teal);
+      width: 19px;
+      height: 19px;
+    }
+    .close {
+      margin-left: auto;
+      color: var(--ink);
+      font:
+        21px "Segoe UI",
+        sans-serif;
+      width: 30px;
+    }
+    footer {
+      height: 56px;
+      border-top: 1px solid var(--line);
+    }
+    footer button {
+      min-width: 70px;
+      padding: 0 15px;
+    }
+    footer .primary {
+      min-width: 104px;
+    }
+    .body {
+      overflow: auto;
+      padding: 16px 20px;
+      display: grid;
+      gap: 12px;
+    }
+    .grid {
+      display: grid;
+      gap: 12px 16px;
+      grid-template-columns: 1fr 1fr;
+      min-width: 0;
+    }
+    .top {
+      grid-template-columns: 1.2fr 1fr 105px;
+    }
+    label,
+    .label {
+      display: grid;
+      gap: 5px;
+      min-width: 0;
+      color: #36454c;
+      font-size: 13px;
+    }
+    label input,
+    label select,
+    select.grow {
+      color: var(--ink);
+      width: 100%;
+      font-size: 14px;
+    }
+    input[type="checkbox"] {
+      accent-color: var(--accent);
+      margin: 0;
+      width: 15px;
+      height: 15px;
+      cursor: pointer;
+    }
+    .check {
+      cursor: pointer;
+      gap: 7px;
+    }
+    .modes {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+    }
+    .modes button {
+      border-radius: 0;
+      margin-left: -1px;
+      height: 34px;
+    }
+    .modes button:first-child {
+      margin-left: 0;
+    }
+    .modes button.active {
+      position: relative;
+      color: var(--teal);
+      background: var(--tint);
+      font-weight: 600;
+      border: 1px solid var(--accent);
+    }
+    .active svg {
+      width: 15px;
+      height: 15px;
+      stroke-width: 2.5;
+    }
+    .section {
+      font-weight: 600;
+      color: var(--teal);
+      font-size: 14px;
+      margin: 2px 0 0;
+    }
+    .section:after {
+      content: "";
+      flex: 1;
+      border-top: 1px solid var(--hair);
+    }
+    .stack {
+      display: grid;
+      gap: 10px;
+      min-width: 0;
+    }
+    .hint {
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      margin: 2px 0 0;
+    }
+    .hint svg {
+      height: 15px;
+      width: 15px;
+    }
+    .nodeRow {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 9px;
+    }
+    .nodeRow button {
+      color: var(--teal);
+    }
+    .span {
+      grid-column: 1/-1;
+    }
+    .checks {
+      display: flex;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+    .off input {
+      background: #f4f6f7;
+      color: var(--muted);
+    }
+    .proxy {
+      font-family: var(--mono);
+      font-size: 13px;
+    }
+    summary {
+      color: var(--teal);
+      width: fit-content;
+    }
+    details[open] summary {
+      margin-bottom: 10px;
+    }
+    details .grid {
+      background: #f5f8f9;
+      padding: 12px;
+    }
+    .result {
+      padding: 8px 12px;
+      background: #e5f5ef;
+      color: #146b51;
+      border-left: 3px solid #208e73;
+    }
+    .result.wait {
+      background: var(--chrome);
+      color: var(--muted);
+      border-color: var(--line);
+    }
+    #nodes {
+      width: min(734px, calc(100vw - 20px));
+    }
+    .split {
+      display: grid;
+      grid-template-columns: 222px 1fr;
+      overflow: auto;
+    }
+    .nodeList {
+      background: #f7f9fa;
+      border-right: 1px solid var(--line);
+    }
+    .nodeList .row {
+      height: 50px;
+      padding: 0 12px;
+    }
+    .nodeList .row button {
+      font-weight: 400;
+      font-size: 13px;
+    }
+    .entry {
+      display: grid;
+      gap: 3px;
+      background: none;
+      border: 0;
+      width: 100%;
+      height: auto;
+      padding: 12px 15px;
+      justify-content: stretch;
+      text-align: left;
+      border-left: 3px solid transparent;
+    }
+    .entry.selected {
+      background: var(--tint);
+      border-left-color: var(--accent);
+    }
+    .entry b {
+      font-size: 14px;
+    }
+    .entry small {
+      display: block;
+    }
+    .nodeBody {
+      padding: 20px 22px;
+      display: grid;
+      gap: 14px;
+    }
+    .address {
+      grid-template-columns: 1fr 94px;
+    }
+    .info {
+      background: #edf5f6;
+      color: #385960;
+      font-size: 12px;
+      padding: 10px;
+      display: flex;
+      align-items: flex-start;
+      gap: 7px;
+    }
+    .info svg {
+      color: var(--accent);
+    }
+    #route {
+      position: absolute;
+      right: 12px;
+      bottom: 36px;
+      width: 384px;
+      box-shadow: 0 6px 22px #25384324;
+    }
+    #route header {
+      background: white;
+      font-size: 14px;
+      height: 40px;
+    }
+    .diagram {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 20px 14px;
+      gap: 4px;
+      background: #f7fafb;
+    }
+    .stop {
+      display: grid;
+      justify-items: center;
+      gap: 6px;
+      font-size: 12px;
+      max-width: 105px;
+      overflow-wrap: anywhere;
+      text-align: center;
+    }
+    .stop svg {
+      width: 25px;
+      height: 25px;
+      color: var(--teal);
+    }
+    .wire {
+      height: 1px;
+      background: var(--accent);
+      flex: 1;
+      position: relative;
+      margin: 0 5px 24px;
+    }
+    .wire:after {
+      content: "";
+      position: absolute;
+      right: 0;
+      top: -3px;
+      width: 6px;
+      height: 6px;
+      transform: rotate(45deg);
+      border: solid var(--accent);
+      border-width: 1px 1px 0 0;
+    }
+    .facts {
+      padding: 13px 16px;
+      display: grid;
+      grid-template-columns: 78px 1fr;
+      row-gap: 8px;
+      overflow-wrap: anywhere;
+    }
+    .facts span {
+      color: var(--muted);
+    }
+    .note {
+      margin: 0 16px 14px;
+      padding: 8px 10px;
+      background: #fff6e5;
+      color: #835117;
+      font-size: 12px;
+    }
+    .note.good {
+      color: var(--teal);
+      background: #e8f5f4;
+    }
+    @media (max-width: 1000px) {
+      nav small {
+        display: none;
+      }
+      main {
+        grid-template-columns: 192px 1fr 5px 1fr;
+        min-width: 750px;
+      }
+      .file {
+        grid-template-columns: 1fr 80px 122px;
+      }
+      .file > *:last-child,
+      .bar > svg:last-child {
+        display: none;
+      }
+    }
+    @media (max-height: 800px) and (min-width: 681px) {
+      .body {
+        gap: 8px;
+        padding: 10px 16px;
+      }
+      .stack {
+        gap: 6px;
+      }
+      label,
+      .label {
+        gap: 3px;
+      }
+      header {
+        height: 36px;
+      }
+      footer {
+        height: 48px;
+      }
+      .section {
+        margin-top: 0;
+      }
+      label input,
+      label select,
+      select.grow,
+      .nodeRow button {
+        height: 29px;
+      }
+      .modes button {
+        height: 30px;
+      }
+    }
+    @media (max-width: 680px) {
+      nav strong {
+        display: none;
+      }
+      nav {
+        padding: 0 5px;
+        gap: 1px;
+      }
+      nav button {
+        padding: 0 7px;
+        font-size: 12px;
+      }
+      .grid,
+      .split {
+        grid-template-columns: 1fr;
+      }
+      .top {
+        grid-template-columns: 1fr 1fr;
+      }
+      .top label:first-child {
+        grid-column: 1/-1;
+      }
+      .modes {
+        grid-template-columns: repeat(2, 1fr);
+        row-gap: 3px;
+      }
+      .checks {
+        gap: 10px;
+      }
+      footer {
+        gap: 5px;
+        padding: 0 8px;
+      }
+      footer button,
+      footer .primary {
+        min-width: auto;
+        padding: 0 8px;
+      }
+      footer svg {
+        display: none;
+      }
+      .body,
+      .nodeBody {
+        padding: 12px;
+      }
+      .nodeList {
+        border-bottom: 1px solid var(--line);
+      }
+      .entry {
+        padding: 6px 14px;
+      }
+      .entry small {
+        display: none;
+      }
+      main {
+        min-width: 0;
+        display: block;
+      }
+      aside,
+      .divider,
+      .pane:first-of-type,
+      .log {
+        display: none;
+      }
+      .pane {
+        height: 100%;
+      }
+      #route {
+        width: calc(100% - 24px);
+      }
+      .file {
+        grid-template-columns: 1fr 74px 112px;
+      }
+      .bar {
+        gap: 5px;
+      }
+      #nodeTest {
+        font-size: 12px;
+      }
+    }
+  </style>
+  <nav aria-label="原型场景">
+    <strong>Floe　/　FRP 原型</strong><button data-view="session">会话配置</button
+    ><button data-view="nodes">节点管理</button><button data-view="p2p">P2P 直连</button
+    ><button data-view="relay">中转回退</button><small class="end">仅模拟交互，不会连接服务器或写入配置</small>
+  </nav>
+  <div id="frame">
+    <main>
+      <aside>
+        <div class="brand row">
+          <img
+            width="21"
+            height="21"
+            alt=""
+            src="data:image/png;base64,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"
+          /><b>Floe</b>
+        </div>
+        <div class="tab"><b>服务器</b><span>发布任务 (2)</span></div>
+        <div class="search row muted">
+          <i data-icon="search"></i>搜索会话<button class="flat end" title="管理 FRP 节点" data-view="nodes">
+            <i data-icon="server"></i></button
+          ><button class="flat" title="添加会话" id="newSession"><i data-icon="plus"></i></button>
+        </div>
+        <div class="tree group"><i data-icon="down"></i>本地<small class="end">1</small></div>
+        <div class="tree"><i data-icon="pc"></i>Windows Local</div>
+        <div class="tree group"><i data-icon="down"></i>现场设备<small class="end">3</small></div>
+        <button class="tree selected" data-view="session">
+          <i data-icon="cloud"></i><span class="clip" id="device">RK3576-001</span
+          ><span id="treeTag" class="tag">P2P</span>
+        </button>
+        <div class="tree"><i data-icon="cloud"></i>RK3576-002<span class="tag relay">中转</span></div>
+        <div class="tree"><i data-icon="cloud"></i>RK3575-003</div>
+        <div class="tree group"><i data-icon="down"></i>研发服务器<small class="end">2</small></div>
+        <div class="tree"><i data-icon="cloud"></i>Build Server</div>
+        <div class="tree"><i data-icon="cloud"></i>Backup NAS</div>
+      </aside>
+      <section class="pane" id="local"></section>
+      <div class="divider"></div>
+      <section class="pane" id="remote"></section>
+      <div class="log">
+        <div class="tab"><span>队列 0</span><span>成功 2</span><span>失败 0</span><b id="logCount">日志 5</b></div>
+        <div id="events"></div>
+      </div>
+    </main>
+    <div id="shade">
+      <section role="dialog" aria-modal="true" aria-labelledby="title" id="session" class="dialog">
+        <header>
+          <i data-icon="cloud"></i><span id="title">会话属性 · RK3576-001</span
+          ><button class="flat close" aria-label="关闭" data-close>×</button>
+        </header>
+        <div class="body">
+          <div class="grid top">
+            <label>名称<input id="name" value="RK3576-001" /></label
+            ><label
+              >分组<select>
+                <option>现场设备</option>
+                <option>研发服务器</option>
+                <option>我的会话</option>
+              </select></label
+            >
+            <label
+              >协议<select id="protocol">
+                <option>SFTP</option>
+                <option>FTP</option>
+              </select></label
+            >
+          </div>
+          <div class="label">
+            连接方式
+            <div class="modes" role="group" aria-label="连接方式">
+              <button data-mode="direct">直接连接</button><button data-mode="auto">FRP 自动</button
+              ><button data-mode="xtcp">FRP XTCP</button><button data-mode="stcp">FRP STCP</button>
+            </div>
+            <div class="hint"><i data-icon="info"></i><span id="hint"></span></div>
+          </div>
+          <div id="direct" class="grid address" hidden>
+            <label>主机<input value="192.168.1.20" /></label><label>端口<input id="port" value="22" /></label>
+          </div>
+          <div class="stack" id="frp">
+            <div class="section">FRP 隧道</div>
+            <div class="label">
+              FRP 节点
+              <div class="nodeRow">
+                <select id="node" aria-label="FRP 节点"></select
+                ><button data-view="nodes"><i data-icon="server"></i>管理节点</button>
+              </div>
+            </div>
+            <div class="grid" id="xrow">
+              <label>XTCP 代理名称<input class="proxy" id="xname" value="rk3576-001-xtcp" /></label
+              ><label
+                >XTCP 访问密钥<input type="password" autocomplete="off" placeholder="已保存，留空不修改"
+              /></label>
+            </div>
+            <div class="grid" id="srow">
+              <label
+                ><span id="slabel">STCP 备用代理名称</span
+                ><input class="proxy" id="sname" value="rk3576-001-stcp" /></label
+              ><label id="skey"
+                >STCP 访问密钥<input type="password" autocomplete="off" placeholder="已保存，留空不修改" /></label
+              ><label id="sameLabel" class="check" style="align-self: end; height: 31px"
+                ><input type="checkbox" id="same" checked />与 XTCP 使用相同的访问密钥</label
+              >
+            </div>
+            <details>
+              <summary>高级设置</summary>
+              <div class="grid">
+                <label>代理所属用户<input placeholder="默认使用节点用户" /></label
+                ><label id="timeoutLabel"
+                  >P2P 等待时间（毫秒）<input id="timeout" type="number" min="1" value="3000" /></label
+                ><label id="p2pProtocol"
+                  >P2P 传输协议<select>
+                    <option>QUIC</option>
+                    <option>KCP</option>
+                  </select></label
+                ><label>本地监听端口<input placeholder="自动分配，仅本机可访问" /></label
+                ><label class="check" id="online"><input type="checkbox" />保持 P2P 隧道在线</label
+                ><label class="check"><input type="checkbox" />启用 FRP 压缩</label>
+              </div>
+            </details>
+          </div>
+          <div class="stack">
+            <div class="section" id="login">SSH 登录</div>
+            <div class="grid">
+              <label>用户名<input value="root" /></label
+              ><label
+                >登录方式<select id="auth">
+                  <option>密码</option>
+                  <option>SSH 密钥</option>
+                </select></label
+              >
+            </div>
+            <label hidden id="key">SSH 私钥文件<input placeholder="选择本机私钥文件" /></label>
+            <label
+              ><span id="pwd">密码</span
+              ><input type="password" autocomplete="off" placeholder="已保存，留空不修改"
+            /></label>
+            <div class="checks" id="options">
+              <label class="check"><input id="keepAlive" type="checkbox" />启用 SSH 心跳保活</label
+              ><label class="check"><input type="checkbox" checked />Windows Terminal 自动输入已保存密码</label>
+            </div>
+            <div class="grid" id="heartbeat" hidden>
+              <label>心跳间隔（秒）<input value="60" /></label><label>允许失败次数<input value="3" /></label>
+            </div>
+          </div>
+          <div id="result" role="status" class="result" hidden></div>
+        </div>
+        <footer>
+          <button id="test"><i data-icon="pulse"></i>测试连接</button><button class="end" data-close>取消</button
+          ><button id="save">保存</button><button id="connect" class="primary">保存并连接</button>
+        </footer>
+      </section>
+      <section role="dialog" aria-modal="true" aria-labelledby="ntitle" id="nodes" class="dialog" hidden>
+        <header>
+          <i data-icon="server"></i><span id="ntitle">管理 FRP 节点</span
+          ><button class="flat close" aria-label="关闭" data-back>×</button>
+        </header>
+        <div class="split">
+          <div class="nodeList">
+            <div class="row">
+              <b>节点列表</b><button id="add" class="flat end"><i data-icon="plus"></i>新增节点</button>
+            </div>
+            <div id="list"></div>
+          </div>
+          <div class="nodeBody">
+            <label>节点名称<input id="nn" placeholder="例如：公司公网服务器" /></label>
+            <div class="grid address">
+              <label>服务器地址<input id="addr" placeholder="frp.example.com" /></label
+              ><label>端口<input type="number" id="np" value="7000" /></label>
+            </div>
+            <div class="grid">
+              <label
+                >认证方式<select>
+                  <option>Token</option>
+                </select></label
+              ><label>FRP 用户（选填）<input id="user" placeholder="未设置" /></label>
+            </div>
+            <label
+              >认证令牌（Token）<input
+                type="password"
+                id="token"
+                autocomplete="off"
+                placeholder="已保存，留空不修改"
+            /></label>
+            <label class="check"><input type="checkbox" id="tls" checked />启用 TLS 加密</label>
+            <details>
+              <summary>高级设置</summary>
+              <label>STUN 服务器<input id="stun" placeholder="使用默认地址" /></label>
+            </details>
+            <div class="info"><i data-icon="info"></i><span id="refs"></span></div>
+            <div role="status" id="nodeResult" class="result" hidden></div>
+          </div>
+        </div>
+        <footer>
+          <button id="nodeTest"><i data-icon="pulse"></i>测试节点</button><button id="remove">删除节点</button
+          ><button class="end" data-back>取消</button><button id="nodeSave" class="primary">保存并使用</button>
+        </footer>
+      </section>
+    </div>
+  </div>
+  <script>
+    // Static review fixture: no credentials, persistence, file reads or network requests.
+    const $ = (id) => document.getElementById(id),
+      all = (q) => [...document.querySelectorAll(q)];
+    const paths = {
+      cloud: "M6 19a5 5 0 0 1-.6-10 7 7 0 0 1 13.4 1A4.5 4.5 0 0 1 18 19Z",
+      server: "M3 4h18v6H3z M3 14h18v6H3z M6 7h1 M6 17h1",
+      pc: "M4 4h16v12H4z M2 19h20",
+      down: "M6 9l6 6 6-6",
+      plus: "M12 5v14M5 12h14",
+      search: "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0M15 15l6 6",
+      info: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M12 11v6M12 7v.5",
+      pulse: "M2 12h5l3-8 4 16 3-8h5",
+      check: "M4 12l5 5L20 6",
+      up: "M12 20V4M5 11l7-7 7 7",
+      refresh: "M20 4v6h-6M20 10a8 8 0 1 0 0 5",
+      terminal: "M2 5h20v14H2z M6 9l3 3-3 3M12 15h5",
+      upload: "M12 15V3M7 8l5-5 5 5M4 15v5h16v-5",
+      download: "M12 3v12M7 10l5 5 5-5M4 15v5h16v-5",
+      folder: "M2 5h8l2 2h10v12H2z",
+      file: "M5 3h9l5 5v13H5Z M14 3v6h5M9 13h6M9 16h4",
+      route:
+        "M7 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M7 6h9a3 3 0 0 1 0 6H8a3 3 0 0 0 0 6h9M21 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+    };
+    const icon = (k) => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[k]}"/></svg>`;
+    all("[data-icon]").forEach((e) => (e.outerHTML = icon(e.dataset.icon)));
+    const fixtures = [
+      [
+        "images/",
+        "scripts/",
+        "tools/",
+        "boot.img",
+        "build.sh",
+        "manifest.json",
+        "release-notes.md",
+        "rootfs.img",
+        "SHA256SUMS",
+        "update.tar.gz",
+      ],
+      [
+        "bin/",
+        "config/",
+        "data/",
+        "firmware/",
+        "logs/",
+        "scripts/",
+        "app.conf",
+        "device.json",
+        "install.sh",
+        "README.md",
+        "version.txt",
+      ],
+    ];
+    function pane(remote) {
+      const names = fixtures[+remote],
+        sizes = remote
+          ? ["2.3 KB", "816 B", "4.7 KB", "1.2 KB", "32 B"]
+          : ["64 MB", "3.2 KB", "1.6 KB", "4.2 KB", "1.4 GB", "461 B", "186 MB"];
+      const rows = names
+        .map((n, i) => {
+          const folder = n.endsWith("/");
+          return `<div class="file ${folder ? "folder" : ""}"><span class="row">${icon(folder ? "folder" : "file")}${n.replace("/", "")}</span><span class="code">${folder ? "" : sizes.shift()}</span><span class="code">12/18  ${14 - (i % 4)}:${21 + i * 3}</span><span class="code">${folder ? "drwxr-xr-x" : n.endsWith(".sh") ? "-rwxr-xr-x" : "-rw-r--r--"}</span></div>`;
+        })
+        .join("");
+      $(remote ? "remote" : "local").innerHTML =
+        `<div class="tab"><b>${icon(remote ? "cloud" : "pc")}<em style="font-style:normal" ${remote ? 'id="remoteName"' : ""}>${remote ? "RK3576-001" : "Windows Local"}</em>　×</b><span>${icon("plus")}</span></div>
+ <div class="bar">${icon("up")}${icon("refresh")}<div class="path grow code clip">${remote ? "/opt/device" : "D:\\Projects\\RK3576\\release"}</div><div class="row action">${icon(remote ? "download" : "upload")}${remote ? "下载" : "上传"}</div>${icon("terminal")}</div>
+ <div class="files"><div class="file linehead"><span>名称　↑</span><span>大小</span><span>修改时间</span><span>权限</span></div>${rows}</div>
+ <div class="status">${names.length} 项${remote ? '<button class="flat end" id="badge"></button>' : ""}</div>`;
+    }
+    pane(false);
+    pane(true);
+    $("remote").insertAdjacentHTML(
+      "beforeend",
+      `<section id="route" hidden><header>${icon("route")}连接详情<button aria-label="收起连接详情" class="flat close">×</button></header><div class="diagram" id="diagram"></div><div class="facts"><span>连接方式</span><b id="kind"></b><span>FRP 节点</span><div id="endpoint"></div><span>当前代理</span><div id="proxy" class="code"></div></div><div class="note" id="reason"></div></section>`,
+    );
+    let nodes = [
+      ["公司公网服务器", "frp.example.com", 7000, "floe", true, 36],
+      ["实验室", "lab.example.com", 7000, "lab", true, 12],
+      ["备用节点", "backup.example.com", 7001, "", true, 0],
+    ];
+    let mode = "auto",
+      idx = 0,
+      last = "p2p",
+      timer,
+      previousMode = "auto";
+    const hints = {
+      direct: "使用目标主机的地址和端口，也可填写已有的 TCP 映射地址。",
+      auto: "优先尝试 XTCP 直连，超时后改用 STCP 中转。两个代理需指向同一 SSH 服务。",
+      xtcp: "仅尝试 P2P 直连。若网络不支持打洞，连接将失败。",
+      stcp: "通过 FRP 节点中转数据，无需在公网开放 SSH 端口。",
+    };
+    function setMode(m) {
+      const ftp = $("protocol").value === "FTP";
+      mode = ftp ? "direct" : m;
+      for (const b of all("[data-mode]")) {
+        const active = b.dataset.mode === mode;
+        b.disabled = ftp && b.dataset.mode !== "direct";
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-pressed", active);
+        if (!b.dataset.label) b.dataset.label = b.textContent;
+        b.innerHTML = (active ? icon("check") : "") + b.dataset.label;
+      }
+      $("hint").textContent = ftp ? "FTP 仅支持直接连接。如需使用 FRP，请选择 SFTP。" : hints[mode];
+      $("frp").hidden = mode === "direct";
+      $("direct").hidden = !$("frp").hidden;
+      $("xrow").hidden = mode === "stcp";
+      $("srow").hidden = mode === "xtcp";
+      $("sameLabel").hidden = mode !== "auto";
+      $("skey").hidden = mode === "auto" && $("same").checked;
+      $("slabel").textContent = mode === "auto" ? "STCP 备用代理名称" : "STCP 代理名称";
+      $("timeoutLabel").hidden = mode !== "auto";
+      $("p2pProtocol").hidden = $("online").hidden = mode === "stcp";
+      $("login").textContent = ftp ? "FTP 登录" : "SSH 登录";
+      $("options").hidden = ftp;
+      $("heartbeat").hidden = ftp || !$("keepAlive").checked;
+      $("auth").disabled = ftp;
+      if (ftp) $("auth").selectedIndex = 0;
+      $("key").hidden = !$("auth").selectedIndex;
+      $("pwd").textContent = $("key").hidden ? "密码" : "私钥口令（可留空）";
+      clearTest();
+    }
+    function options(index) {
+      $("node").replaceChildren(
+        ...nodes.map(([label, host, port], i) => new Option(`${label}　 ·　${host}:${port}`, i)),
+      );
+      $("node").selectedIndex = index;
+    }
+    function editNode(i) {
+      clearTest();
+      idx = i;
+      const [name, host, port, user, tls, refs, stun] = nodes[i] || ["", "", 7000, "", true, 0];
+      $("list").replaceChildren(
+        ...nodes.map(([label, addr, port], j) => {
+          const b = document.createElement("button");
+          b.className = "entry" + (i === j ? " selected" : "");
+          const n = document.createElement("b"),
+            a = document.createElement("small");
+          n.className = a.className = "clip";
+          n.textContent = label;
+          a.textContent = addr + ":" + port;
+          b.append(n, a);
+          b.onclick = () => editNode(j);
+          return b;
+        }),
+      );
+      $("nn").value = name;
+      $("addr").value = host;
+      $("np").value = port;
+      $("user").value = user;
+      $("tls").checked = tls;
+      $("stun").value = stun || "";
+      $("token").value = "";
+      $("token").placeholder = nodes[i] ? "已保存，留空不修改" : "输入节点的认证令牌";
+      $("refs").textContent = refs
+        ? `此节点已关联 ${refs} 个会话。修改将在这些会话下次连接时生效。`
+        : "多个会话可共用此节点。每个设备的代理名称和访问密钥在会话中填写。";
+      $("remove").hidden = !nodes[i];
+      $("remove").disabled = !!refs;
+      $("remove").title = refs ? "请先解除所有关联会话" : "";
+      $("nodeSave").disabled = $("nodeTest").disabled = !name || !host;
+    }
+    $("nodes").oninput = () => {
+      clearTest();
+      $("nodeSave").disabled = $("nodeTest").disabled =
+        !$("nn").value.trim() || !$("addr").value.trim() || !$("np").value;
+    };
+    $("nodeSave").onclick = () => {
+      nodes[idx] = [
+        $("nn").value,
+        $("addr").value,
+        $("np").value,
+        $("user").value,
+        $("tls").checked,
+        nodes[idx]?.[5] || 0,
+        $("stun").value,
+      ];
+      options(idx);
+      show("session");
+    };
+    $("add").onclick = () => {
+      editNode(nodes.length);
+      $("nn").focus();
+    };
+    $("remove").onclick = () => {
+      nodes.splice(idx, 1);
+      options(0);
+      editNode(0);
+    };
+    function workspace(path, detail) {
+      last = path;
+      const relay = path === "relay",
+        direct = path === "direct",
+        auto = mode === "auto",
+        device = $("name").value || "RK3576-001";
+      const [node, host, port] = nodes[$("node").selectedIndex];
+      $("device").textContent = $("remoteName").textContent = device;
+      $("treeTag").textContent = direct ? "直连" : relay ? "中转" : "P2P";
+      $("treeTag").classList.toggle("relay", relay);
+      $("badge").classList.toggle("relay", relay);
+      $("badge").disabled = direct;
+      $("badge").innerHTML =
+        icon("route") +
+        $("protocol").value +
+        "　·　" +
+        (direct ? "直接连接" : relay ? "FRP 中转" : "FRP P2P 直连") +
+        (direct ? "" : icon("down"));
+      $("route").hidden = direct || !detail;
+      const stops = [["pc", "本机"], ...(relay ? [["server", node]] : []), ["cloud", device]];
+      $("diagram").innerHTML = stops
+        .map(([ico]) => `<div class="stop">${icon(ico)}<div></div></div>`)
+        .join('<div class="wire"></div>');
+      all(".stop div").forEach((e, i) => (e.textContent = stops[i][1]));
+      $("kind").textContent = (auto ? "FRP 自动　·　" : "") + (relay ? "STCP 中转" : "XTCP 直连");
+      $("endpoint").textContent = `${host}:${port}`;
+      $("proxy").textContent = $(relay ? "sname" : "xname").value;
+      $("reason").classList.toggle("good", !relay);
+      $("reason").textContent = relay
+        ? auto
+          ? "P2P 连接超时，已自动切换至 STCP 中转。"
+          : "文件数据通过 FRP 节点中转。"
+        : "文件数据在本机与设备之间直接传输，不经过中转。";
+      const log = direct
+        ? [[0, $("protocol").value, "已直接连接 " + device]]
+        : [
+            [0, "FRP", "已连接节点 · " + node],
+            [0, "FRP", auto || !relay ? "正在建立 XTCP 隧道" : "正在建立 STCP 隧道"],
+            [
+              3,
+              "FRP",
+              auto && relay ? "P2P 连接超时，尝试 STCP 中转" : relay ? "已找到 STCP 代理" : "P2P 打洞成功",
+              auto && relay,
+            ],
+            [3, "FRP", (relay ? "STCP 中转" : "XTCP 直连") + "已就绪 · " + $("proxy").textContent],
+            [4, "SFTP", "已验证 SSH 主机指纹，成功登录 " + device],
+          ];
+      $("logCount").textContent = "日志 " + log.length;
+      $("events").replaceChildren(
+        ...log.map(([s, k, msg, warn]) => {
+          const line = document.createElement("div");
+          line.className = "logline" + (warn ? " warn" : "");
+          line.innerHTML = `<time>14:31:0${s}</time><b>${k}</b><div class="clip"></div>`;
+          line.lastChild.textContent = msg;
+          return line;
+        }),
+      );
+    }
+    function sessionExample(fresh) {
+      $("title").textContent = fresh ? "添加会话" : "会话属性 · RK3576-001";
+      $("name").value = fresh ? "" : "RK3576-001";
+      $("name").placeholder = "例如：现场设备";
+      $("xname").value = fresh ? "" : "rk3576-001-xtcp";
+      $("sname").value = fresh ? "" : "rk3576-001-stcp";
+      for (const field of all("#session input[type=password]")) {
+        field.value = "";
+        field.placeholder = fresh ? "仅供演示，请勿输入真实凭据" : "已保存，留空不修改";
+      }
+      $("protocol").value = "SFTP";
+      $("port").value = "22";
+      $("same").checked = true;
+      setMode(fresh ? "direct" : "auto");
+      show("session");
+    }
+    $("newSession").onclick = () => sessionExample(true);
+    function show(view) {
+      clearTest();
+      const dialog = ["nodes", "session"].includes(view);
+      $("shade").hidden = !dialog;
+      $("session").hidden = view !== "session";
+      $("nodes").hidden = view !== "nodes";
+      document.querySelector("main").inert = dialog;
+      if (view === "nodes") editNode($("node").selectedIndex);
+      if (!dialog) {
+        $("protocol").value = "SFTP";
+        setMode("auto");
+        workspace(view, true);
+      } else $("route").hidden = true;
+      all("nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
+    }
+    function closeDialog() {
+      clearTest();
+      $("shade").hidden = true;
+      document.querySelector("main").inert = false;
+      all("nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === last));
+    }
+    function clearTest() {
+      clearTimeout(timer);
+      $("result").hidden = $("nodeResult").hidden = true;
+      $("test").disabled = $("nodeTest").disabled = $("connect").disabled = false;
+    }
+    function simulate(node, connect = false) {
+      clearTest();
+      const box = $(node ? "nodeResult" : "result");
+      box.hidden = false;
+      box.className = "result wait";
+      box.textContent = node || mode !== "direct" ? "正在连接 FRP 节点…" : "正在连接服务器…";
+      box.scrollIntoView({ block: "nearest" });
+      $("test").disabled = $("nodeTest").disabled = $("connect").disabled = true;
+      const path = mode === "direct" ? "direct" : mode === "stcp" ? "relay" : "p2p";
+      timer = setTimeout(() => {
+        box.textContent = node
+          ? "节点可用，认证成功。"
+          : (path === "direct" ? "直接连接" : path === "relay" ? "STCP 中转" : "XTCP 直连") +
+            "成功，" +
+            $("protocol").value +
+            " 登录正常。";
+        box.className = "result";
+        $("test").disabled = $("nodeTest").disabled = $("connect").disabled = false;
+        if (connect) {
+          workspace(path, !$("frp").hidden);
+          closeDialog();
+        }
+      }, 700);
+    }
+    all("[data-view]").forEach(
+      (b) =>
+        (b.onclick = () => {
+          if (b.dataset.view === "session") sessionExample(false);
+          else {
+            if (b.dataset.view !== "nodes") sessionExample(false);
+            show(b.dataset.view);
+          }
+        }),
+    );
+    all("[data-mode]").forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
+    all("[data-close]").forEach((b) => (b.onclick = closeDialog));
+    all("[data-back]").forEach((b) => (b.onclick = () => show("session")));
+    $("protocol").onchange = () => {
+      const ftp = $("protocol").value === "FTP";
+      if (ftp) previousMode = mode;
+      $("port").value = ftp ? "21" : "22";
+      setMode(previousMode);
+    };
+    for (const id of ["same", "auth", "keepAlive"]) $(id).onchange = () => setMode(mode);
+    $("session").oninput = clearTest;
+    $("test").onclick = () => simulate(false);
+    $("nodeTest").onclick = () => simulate(true);
+    $("save").onclick = closeDialog;
+    $("connect").onclick = () => simulate(false, true);
+    $("badge").onclick = () => {
+      $("route").hidden = !$("route").hidden;
+    };
+    document.querySelector("#route button").onclick = () => {
+      $("route").hidden = true;
+    };
+    document.onkeydown = (e) => {
+      if (e.key === "Escape") {
+        if (!$("shade").hidden) {
+          if (!$("nodes").hidden) show("session");
+          else closeDialog();
+        } else $("route").hidden = true;
+      }
+    };
+    options(0);
+    setMode("auto");
+    workspace("p2p", false);
+    show("session");
+  </script>
+</html>

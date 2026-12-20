@@ -189,6 +189,7 @@ func (d *desktopWindow) open() {
 		w.openLocation(panel, panel.location)
 	}
 	go w.watchTasks()
+	go w.watchTunnels()
 }
 
 type desktopLocation struct {
@@ -206,6 +207,7 @@ type desktopPanel struct {
 	grid            ui.GridState
 	thumbnails      map[string]*desktopThumbnail
 	terminalOpen    bool
+	routeOpen       bool
 	sort            ui.SortOrder
 	row             int
 	lastClickedPath string
@@ -232,6 +234,7 @@ type desktopWorkspace struct {
 	activePane          int
 	sidebarTab          int
 	session             desktopSessionForm
+	nodes               desktopNodes
 	templates           []app.TransferTemplate
 	template            desktopTemplateForm
 	chooser             desktopTemplateChooser
@@ -475,6 +478,7 @@ func (w *desktopWorkspace) loadLocation(location desktopLocation) (string, []cor
 	if !isLocalProvider(location.provider) && errors.As(err, &failure) &&
 		(failure.Code == "PROVIDER_NOT_FOUND" || failure.Code == "CONNECTION_LOST") {
 		if err = w.connect(location.provider); err == nil {
+			w.window.Update(w.refreshProviders)
 			err = w.client.request(w.ctx, http.MethodGet, endpoint, nil, &result)
 		}
 	}
@@ -544,7 +548,12 @@ func (w *desktopWorkspace) watchTasks() {
 		_ = w.client.events(w.ctx, func(tasks []core.TransferTask) {
 			w.window.Update(func() { w.updateQueue(tasks) })
 		}, func(logs []desktopActivity) {
-			w.window.Update(func() { w.activity = logs })
+			w.window.Update(func() {
+				if len(logs) > 0 && logs[0].Message == "已释放空闲会话" && (len(w.activity) == 0 || w.activity[0].ID != logs[0].ID) {
+					w.refreshProviders()
+				}
+				w.activity = logs
+			})
 		})
 		if w.ctx.Err() != nil {
 			return

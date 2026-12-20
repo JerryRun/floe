@@ -7,10 +7,12 @@ license terms are retained.
 | Component | Version | License |
 |---|---:|---|
 | [MyGo](https://github.com/egoist/mygo) | 0.10.0 | MIT |
+| [frp](https://github.com/fatedier/frp) | 0.72.1 | Apache-2.0 |
+| [fatedier/golib](https://github.com/fatedier/golib) | 0.8.2 | Apache-2.0 |
 | [pkg/sftp](https://github.com/pkg/sftp) | 1.13.7 | BSD-2-Clause |
 | [jlaffaye/ftp](https://github.com/jlaffaye/ftp) | 0.2.0 | ISC |
-| [golang.org/x/crypto](https://pkg.go.dev/golang.org/x/crypto) | 0.57.0 | BSD-3-Clause |
-| [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys) | 0.48.0 | BSD-3-Clause |
+| [golang.org/x/crypto](https://pkg.go.dev/golang.org/x/crypto) | 0.61.0 | BSD-3-Clause |
+| [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys) | 0.51.0 | BSD-3-Clause |
 | [hashicorp/go-multierror](https://github.com/hashicorp/go-multierror) | 1.1.1 | MPL-2.0 |
 | [hashicorp/errwrap](https://github.com/hashicorp/errwrap) | 1.0.0 | MPL-2.0 |
 | [kr/fs](https://github.com/kr/fs) | 0.1.0 | BSD-3-Clause |

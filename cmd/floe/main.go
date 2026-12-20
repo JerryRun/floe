@@ -35,11 +35,10 @@ func main() {
 
 	release, first, err := acquireSingleInstance()
 	if err != nil {
-		fail("无法建立 Floe 单实例锁", err)
+		fail("无法启动 Floe", err)
 		return
 	}
 	if !first {
-		platformAlreadyRunning()
 		return
 	}
 	defer release()

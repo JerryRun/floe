@@ -5,6 +5,7 @@
 
 # Runtime data must never enter the source repository
 /sessions.json
+/frp_nodes.json
 /session.key
 /tasks.json
 /activity.json
